@@ -1,0 +1,6 @@
+Method,Param ratio (ours),Paper,Ours,Seeds
+Pre-trained,0%,18.3,2.60,-
+"LoRA (r=2), seed 42",0.1111%,72.6,73.40,1
+lora_r16,0.8816%,78.4,81.76 ± 2.22,5
+random_8_32,0.7175%,77.5,80.96 ± 1.63,5
+circuit_8_32,0.7175%,82.7,81.16 ± 1.95,5

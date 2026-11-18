@@ -1,0 +1,11 @@
+# Model weights (too big for GitHub)
+*.safetensors
+adapters/
+
+# Authors' code (cloned at runtime, not ours to redistribute)
+FinetuneCircuits/
+
+# Notebook and OS clutter
+.ipynb_checkpoints/
+__pycache__/
+.DS_Store
