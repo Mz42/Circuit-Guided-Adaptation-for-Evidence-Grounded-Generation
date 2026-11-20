@@ -1,0 +1,17 @@
+.DS_Store
+
+# Local model artifacts and training outputs
+*.safetensors
+*.bin
+*.pt
+*.pth
+checkpoints/
+adapter/
+full_model/
+trainer_checkpoints/
+
+# Local caches and credentials
+.cache/
+hf_cache/
+wandb/
+.env

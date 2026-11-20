@@ -1,0 +1,14 @@
+{
+  "mode": "full_sft",
+  "model_revision_sha": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "dataset_examples_sha256": "6fbf83465c300e22fba96e3de5d3417f3a9faf0e3f7a0d4b4bf181881620799a",
+  "num_eval": 25,
+  "untuned_em": 0.08,
+  "untuned_f1": 0.08,
+  "trained_em": 0.28,
+  "trained_f1": 0.38285714285714284,
+  "delta_em": 0.2,
+  "delta_f1": 0.3028571428571428,
+  "trainable_parameters": 6738415616,
+  "training_seconds": 39.969303690999936
+}

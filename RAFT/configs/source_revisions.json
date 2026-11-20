@@ -1,0 +1,7 @@
+{
+  "model_id": "meta-llama/Llama-2-7b-hf",
+  "model_sha": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "dataset_id": "hotpotqa/hotpot_qa",
+  "dataset_config": "distractor",
+  "dataset_sha": "1908d6afbbead072334abe2965f91bd2709910ab"
+}

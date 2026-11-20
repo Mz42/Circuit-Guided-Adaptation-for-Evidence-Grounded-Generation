@@ -1,0 +1,11 @@
+{
+  "model": "untuned",
+  "n": 200,
+  "em": 0.04,
+  "f1": 0.07607463908640379,
+  "parse_rate": 0.23,
+  "seconds_this_session": 1461.59,
+  "new_predictions_this_session": 200,
+  "base_model_revision": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "eval_examples_sha256": "84b2d5f7d5d96348aabe42c78542ed868d89abc08d67851e06982d0fab9f4966"
+}
