@@ -1,0 +1,13 @@
+{
+  "method": "circuit_guided_lora",
+  "selection_source": "Ethan's finalized circuit-selection output",
+  "target_modules": [
+    "model.layers.0.self_attn.q_proj",
+    "model.layers.0.self_attn.v_proj"
+  ],
+  "rank": 8,
+  "alpha": 16,
+  "dropout": 0.05,
+  "expected_trainable_parameters": null,
+  "notes": "Replace target_modules with Llama-2 modules selected from the 32-example calibration set. Do not reuse Pythia/GPT-NeoX layer IDs from addsub300."
+}
