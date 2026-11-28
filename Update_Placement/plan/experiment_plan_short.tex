@@ -1,0 +1,602 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[inline]{enumitem}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{fillbetween}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{placeins}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\setlist{itemsep=1pt,topsep=2pt,leftmargin=*}
+\captionsetup{font=small,skip=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+% ---- names (change in one place)
+\newcommand{\ours}{\textsf{ContrastLoRA}}
+\newcommand{\clora}{CircuitLoRA}
+\newcommand{\attr}{\textsf{AttrSize}}
+\newcommand{\rand}{\textsf{Random}}
+\newcommand{\cn}{\tilde c}
+\newcommand{\src}{\operatorname{src}}
+\newcommand{\dst}{\operatorname{dst}}
+\definecolor{cOurs}{HTML}{1F77B4}
+\definecolor{cAttr}{HTML}{FF7F0E}
+\definecolor{cClora}{HTML}{2CA02C}
+\definecolor{cRand}{HTML}{7F7F7F}
+\newcommand{\ph}{\node[font=\bfseries, text=gray!40, rotate=10]}
+
+\begin{document}
+
+% =====================================================================
+\section{Method}
+
+\paragraph{Baseline method: \clora{}~\cite{circuitlora}.}
+It works in three steps:
+\begin{enumerate*}[label=(\arabic*)]
+\item fine-tune LoRA $r{=}2$;
+\item run EAP-IG~\cite{eapig} before and after that fine-tune, and sum each edge's score change $|\Delta c_e|$ by the edge's \emph{source} layer;
+\item give the top-5 layers rank $r_c{=}32$ and every other layer $r_o{=}8$.
+\end{enumerate*}
+Its signal therefore needs a \emph{preliminary fine-tuning run}.
+
+\paragraph{Our method: \ours{}.}
+\clora{} compares circuits \emph{before vs.\ after} fine-tuning. \ours{} compares circuits on the base
+model's \emph{successes vs.\ failures}, so it needs no fine-tuning run. Adapters go to ``weak points'':
+places where useful contribution is lower on problems the base model gets wrong. All steps run on a
+held-out calibration set.
+\begin{enumerate}
+\item \textbf{Per-example attribution.} Compute signed EAP-IG scores $c_e(x)$ for every edge $e$, i.e.\
+  every connection where one component (an attention head or an MLP) writes to the residual stream
+  and a later one reads it.
+  \begin{itemize}
+  \item \textbf{Metric:} $\log p(y\mid x)$ for the correct answer $y$, so a positive score means ``helps produce the correct answer''.
+  \item \textbf{Corrupted prompt:} swaps an operand, because base-model errors are near-miss values (only 0.2\% of failures are operator confusions).
+  \end{itemize}
+\item \textbf{Normalize} each score to its share of the example's total,
+  $\cn_e(x)=c_e(x)/\sum_{e'}|c_{e'}(x)|$. The scores sum to the total change in $\log p(y)$, which is
+  larger on successes, so raw differences would mostly reflect that.
+\item \textbf{Extract a success circuit and a failure circuit per category.} The categories are
+  $\{+,-\}\times\{\text{carry/borrow},\text{none}\}$.
+  \begin{itemize}
+  \item The \emph{success circuit} $C^{S_k}$ is the top 5\% of edges by mean $|\cn_e|$ over the problems in category $k$ that the base model gets right.
+  \item The \emph{failure circuit} $C^{F_k}$ is the same over the problems it gets wrong.
+  \item Successes and failures are compared within two answer-size bins (answer $<100$ and $\geq 100$), and the differences are averaged. Without this, the contrast would mostly be ``small vs.\ large numbers'': in the + no-carry category, 32\% of successes but only 2\% of failures have 2-digit answers. Bins with fewer than 30 successes or failures are dropped and reported.
+  \item We report each circuit's faithfulness: the share of model behavior it reproduces, as \clora{} does.
+  \end{itemize}
+\item \textbf{Score where the two circuits differ.} Every edge in $C^{S_k}\cup C^{F_k}$ falls into one of three groups:
+  \begin{itemize}
+  \item \emph{missing:} in the success circuit only, i.e.\ a pathway used when right and dropped when wrong;
+  \item \emph{weaker:} in both circuits, but carrying less of the work on failures;
+  \item \emph{misleading:} in the failure circuit only, i.e.\ a pathway that appears only when wrong.
+  \end{itemize}
+  Write $\bar c_e^{\,S_k}$ and $\bar c_e^{\,F_k}$ for an edge's mean share over successes and over
+  failures, averaged over the two answer-size bins. There are four candidate definitions of a weak point
+  (\cref{tab:defs}). The default (0) is \clora{}'s own rule, with ``before vs.\ after fine-tuning''
+  replaced by ``success vs.\ failure'':
+  \begin{equation}
+  w^{(0)}_{e,k} = \bigl|\bar c_e^{\,S_k}-\bar c_e^{\,F_k}\bigr| \quad\text{for } e\in C^{S_k}\cup C^{F_k}.
+  \label{eq:weak}
+  \end{equation}
+  \textbf{Experiment~1 (\cref{sec:exp1}) chooses the definition.} The four categories are combined with equal weight.
+
+\item \textbf{Map edges to modules, half and half.} Each edge credits half its score to its source's
+  output module and half to its destination's input module:
+  $W(\lambda)=\sum_e w_e\bigl(\tfrac12[\src(e)\in\lambda]+\tfrac12[\dst(e)\in\lambda]\bigr)$.
+  \clora{}'s source-only sum favors early layers about 1000:1 (layer 0 has 19,176 possible outgoing
+  edges; layer 23 has 17).
+\item \textbf{Compare against chance.} Modules still differ greatly in how many edges they touch,
+  and $\max(0,\cdot)$ of noisy differences is positive even with no real effect. So each module is
+  scored as a $z$-score of $W(\lambda)$ against 200 recomputations with the success/failure labels
+  shuffled within strata.
+\item \textbf{Select} the top-$k$ modules by $z$-score and train LoRA there.
+\end{enumerate}
+
+\begin{table}[!htb]
+\centering\footnotesize
+\caption{Candidate definitions of a weak point, in terms of the success circuit ($S$) and the failure circuit ($F$) of a category.}
+\label{tab:defs}
+\begin{tabular}{llll}
+\toprule
+Definition & Edge score & Question it answers & Groups counted \\
+\midrule
+(0) differ (default) & $|\bar c^{S}-\bar c^{F}|$ & Where do the circuits disagree? & all three \\
+(i) underused & $\max(0,\ \bar c^{S}-\bar c^{F})$ & Where does the model do \emph{less} when wrong? & missing + weaker \\
+(iii) missing & $|\bar c^{S}|$ if $e\in S\setminus F$, else 0 & Which pathways disappear when wrong? & missing \\
+(ii) misleading & $\max(0,\ -\bar c^{F})$ if $e\in F\setminus S$, else 0 & Which pathways appear and hurt when wrong? & misleading \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Baselines.} All are matched on the number of adapted modules and trained identically.
+\begin{itemize}
+\item \textbf{\rand{}:} $k$ random modules.
+\item \textbf{\attr{}:} \ours{} \emph{without} the success/failure comparison. It uses one circuit per
+  category over all problems and scores edges by mean $|\cn_e|$. This is the critical baseline:
+  \begin{itemize}
+  \item it isolates our new ingredient;
+  \item it is in the spirit of base-model methods such as precise SFT~\cite{zhang2024} and IFCLoRA~\cite{ifclora};
+  \item in our replication data it already reproduces \clora{}'s layers ($\{0,2,3,4,6\}$ vs.\ $\{0,2,4,5,6\}$).
+  \end{itemize}
+\item \textbf{\clora{}:} rerun on our splits.
+\end{itemize}
+
+\paragraph{Positioning against prior work.}
+\begin{itemize}
+\item \textbf{Where to put parameter-efficient updates.} LoRA~\cite{lora} adds low-rank updates to chosen weight matrices. Several methods decide where they go or how large they are:
+  \begin{itemize}
+  \item AdaLoRA~\cite{adalora} reallocates rank \emph{during} training using importance scores;
+  \item LISA~\cite{lisa} samples which layers to update;
+  \item SubLoRA~\cite{sublora} picks ranks by greedy submodular maximization;
+  \item IFCLoRA~\cite{ifclora} is closest to us: it traces a \emph{frozen} model on a calibration set and allocates ranks from information-flow centrality before fine-tuning.
+  \end{itemize}
+  None of these compares circuits on the model's \emph{successes} with circuits on its \emph{failures}. IFCLoRA already shows that base-model, pre-fine-tuning placement is possible, so our contribution is narrowly that correctness contrast, tested as an addition to attribution size.
+\item \textbf{Circuit discovery.} Circuits are found by activation patching~\cite{ioi}, by automated search (ACDC)~\cite{acdc}, and by its gradient approximations EAP~\cite{eap} and EAP-IG~\cite{eapig}, which we use.
+\item \textbf{What fine-tuning changes.} Fine-tuning mostly strengthens mechanisms the base model already has~\cite{prakash2024,jain2024}. \clora{}~\cite{circuitlora} turns that observation into a placement rule. Precise SFT~\cite{zhang2024} fine-tunes only the arithmetic components found in the base model.
+\item \textbf{How LMs do arithmetic.}
+  \begin{itemize}
+  \item Operator and operand information is routed to the last token, and MLPs then compute the result~\cite{stolfo2023}.
+  \item Pretrained models, Pythia included, rely on a ``bag of heuristics''~\cite{nikankin2025}.
+  \item Carry is handled by a distinct mechanism in small models trained from scratch~\cite{quirke2024}.
+  \item A frontier model computes the ones digit and the overall size on separate paths~\cite{lindsey2025}.
+  \end{itemize}
+  These findings motivate our categories. Circuits are also reused heavily across tasks~\cite{merullo2024}, so we expect the categories to overlap. Model skills can also be found automatically by clustering~\cite{michaud2023}, which suggests a data-driven alternative to hand-made categories.
+\end{itemize}
+
+% =====================================================================
+\section{Experimental setup}
+\textbf{Model and task.} Pythia-1.4B~\cite{pythia} on \clora{}'s Add/Sub-within-300. It is the only setting we checked
+where the base model succeeds often enough (17.6\%) \emph{and} LoRA leaves headroom (81.8\%); on
+Llama-2-7B, LoRA $r{=}2$ already reaches $\approx$99\%.
+\textbf{Data.} 10,000 unique problems: calibration 2.5k (scores only; topped up with fresh problems, likely to about 5k, until every category-by-answer-size bin has at least 30 successes and 30 failures), train 4.5k, validation 1k
+(design choices), test 2k (final numbers).
+\textbf{Training.} \clora{}'s settings ($\alpha{=}2r$, 4 epochs, learning rate 3e-4, and 4e-4 on chosen
+modules), five paired seeds, test accuracy.
+\textbf{Prompt format.} No trailing newline everywhere: calibration, training and evaluation all use
+\texttt{prompt}\,$\to$\,\texttt{" answer"}. \clora{} finds circuits without the newline but trains with
+it. With the newline, the base model gets 0\% of additions right, so successes and failures could not
+be compared in that format.
+\textbf{Two settings.} \emph{Selected-only}: rank 32 on the chosen modules only, where placement should
+matter most. \emph{Mixed}: \clora{}'s rank 32 on chosen modules and rank 8 elsewhere; in our
+replication, placement made no difference here (\clora{} $81.2{\pm}2.0$ vs.\ \rand{} $81.0{\pm}1.6$).
+
+% =====================================================================
+\section{Research questions}
+\label{sec:rqs}
+\begin{description}[leftmargin=1.2cm,style=sameline,itemsep=1pt]
+\item[RQ1] \emph{What is ``weak''?} Which way of contrasting the success and failure circuits gives the best placement?
+  \textbf{H1:} at least one definition beats \attr{} on validation.
+\item[RQ2] \emph{Small budgets.} When adapters go only on the chosen modules, does \ours{} pick better modules?
+  \textbf{H2:} \ours{} $>$ \attr{} $\geq$ \rand{} at every budget, with the largest gap at the smallest budget.
+\item[RQ3] \emph{Head-to-head.} In \clora{}'s own setting, does \ours{} match or beat \clora{} without its preliminary fine-tuning?
+  \textbf{H3:} \ours{} $\geq$ \clora{}.
+\item[RQ4] \emph{Components.} Does each part of \ours{} contribute?
+  \textbf{H4:} removing any one part lowers accuracy.
+\end{description}
+
+% =====================================================================
+\section{Experiments}
+\label{sec:experiments}
+
+There is one experiment per research question (Experiments 1--4). Before them come three
+preparation steps that produce inputs and make two design checks; they answer no research
+question. \Cref{tab:experiments} summarizes everything. The execution order is:
+\begin{center}\small
+Prep A--C $\;\to\;$ Exp.\,1 (fixes the definition of ``weak'') $\;\to\;$ Exp.\,4a (fixes the edge-to-module mapping) $\;\to\;$ Exp.\,2 $\;\to\;$ Exp.\,4b $\;\to\;$ Exp.\,3.
+\end{center}
+Every design choice is made on validation data, or with a signal that needs no training, and is
+then fixed for all later experiments. The test set is used only for the final numbers of
+Experiments 2--4. The total estimated compute is about 15.4 A100-hours (\cref{sec:compute}).
+
+\begin{table}[!htb]
+\centering\footnotesize
+\caption{Overview. ``Sel.''\ = selected-only setting (rank 32 on the chosen modules only).
+``Mixed'' = \clora{}'s setting (rank 32 on the chosen modules, rank 8 elsewhere). ``(5 seeds)'' = 5 paired seeds per method.}
+\label{tab:experiments}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{1.25cm}>{\raggedright\arraybackslash}p{0.9cm}L>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{1.3cm}>{\raggedright\arraybackslash}p{1.5cm}}
+\toprule
+Step & Answers & What is tested / produced & Compared & Runs, split & Output \\
+\midrule
+\multicolumn{6}{l}{\textit{Preparation}}\\
+Prep A (pilot) & --- & Does placement matter in Sel.? Whole layers or single modules? (Sel., 8 modules) & random module sets (unrestricted) vs.\ seeds; random layer sets & 16, val. & go/no-go; location unit; \cref{fig:skel}a \\
+Prep B & --- & Per-example attribution on the base model; success/failure circuits; signal check & --- & 0 (no training), calib. & module scores; go/no-go \\
+Prep C & --- & \clora{}'s own layer choice, rerun on our data & --- & 1, train & \clora{} layers \\
+\midrule
+\multicolumn{6}{l}{\textit{Main experiments}}\\
+Exp.\ 1 & RQ1 & Head-to-head of weak-point definitions (Sel., 8 modules); \textbf{decides the definition} & 4 definitions; \attr{} (2 seeds) & $\leq$10, val. & definition; \cref{fig:skel}b, \cref{tab:rq1} \\
+Exp.\ 2 & RQ2 & Budget sweep (Sel., 4 / 8 / 20 modules) & \ours{}, \attr{}, \clora{} (5 seeds); \rand{} (5 sets) & $\sim$60, test & \cref{fig:skel}c, \cref{tab:rq2} \\
+Exp.\ 3 & RQ3 & Head-to-head (Mixed, 20 modules) & \ours{}, \attr{}, \clora{} (5 seeds); \rand{} (5 sets) & $\sim$20, test & \cref{tab:rq3} \\
+Exp.\ 4 & RQ4 & (a) edge-to-module mapping; (b) remove one part at a time (Sel., 8 modules) & full \ours{} vs.\ 4 reduced versions (5 seeds) & $\sim$15 new, val.\,+\,test & \cref{tab:rq4} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------
+\subsection{Preparation}
+
+\paragraph{Prep A --- Pilot: does placement matter, and at what granularity?}
+In our replication, placement made no detectable difference in \clora{}'s mixed setting, so we check
+the selected-only setting before relying on it. All pilot runs use rank 32 on 8 modules and are
+evaluated on validation:
+\begin{itemize}
+\item \textbf{Modules:} 8 random sets of 8 single modules, drawn without restriction (seed 0), plus one of those sets repeated with seeds 1 and 2.
+\item \textbf{Layers:} 6 random sets of 2 whole layers (= 8 modules, seed 0).
+\end{itemize}
+Both sides train 8 modules. Module types differ in size (an MLP module has 2.5$\times$ the parameters of
+\texttt{attention.dense}), so we record each run's parameter count and check whether accuracy simply
+follows it.
+The decisions (\cref{fig:skel}a):
+\begin{enumerate*}[label=(\roman*)]
+\item the setting is usable if accuracy varies at least twice as much across placements as across seeds. If it doesn't, we retry at 4 modules; if that also fails, we report the null result and Experiment~1 becomes the main result;
+\item we use single modules as locations unless whole layers spread clearly more ($>1.5\times$), in which case the 4/8/20-module budgets become 1/2/5 layers.
+\end{enumerate*}
+
+\paragraph{Prep B --- Calibration attribution and signal check (no training).}
+Steps 1--6 of the method on the 2.5k calibration problems, about 30 minutes of GPU time:
+\begin{itemize}
+\item per-example EAP-IG scores, normalized to shares;
+\item success/failure labels;
+\item success and failure circuits per category, with their faithfulness;
+\item module $z$-scores for every weak-point definition and for \attr{}.
+\end{itemize}
+We also check that 5 integration steps are enough, by comparing with 20 steps on 100 problems.
+
+\textbf{Signal check, before any training:}
+\begin{itemize}
+\item resample the calibration set (bootstrap) and check that the chosen top-$k$ modules stay stable;
+\item check that they differ from \attr{}'s top-$k$, by overlap.
+\end{itemize}
+If the set is unstable, or overlaps \attr{}'s almost entirely, the success/failure comparison adds
+nothing new. We would stop and report that.
+
+\paragraph{Prep C --- \clora{}'s selection on our data.}
+We rerun \clora{}'s own procedure on our training split: fine-tune LoRA $r{=}2$, find the before and
+after circuits with its KL metric, sum $|\Delta|$ by source layer, and take the top layers. This is
+the preliminary fine-tuning run that \ours{} avoids.
+
+% ---------------------------------------------------------------------
+\subsection{Experiment 1 (RQ1): which definition of ``weak'' gives the best placement?}
+\label{sec:exp1}
+\textbf{Purpose.} Choose among the four definitions in \cref{tab:defs} by the criterion we care about:
+which one places adapters where training helps most. The winner is fixed for all later experiments.
+
+\textbf{Procedure.}
+\begin{enumerate}
+\item \textbf{Candidate sets (free).} From Prep~B, each definition and \attr{} give a top-8 module set (2 layers if Prep~A picks layers). We report their pairwise overlap. Identical sets are trained once. If all four definitions pick nearly the same set, (0) is used and no training is needed.
+\item \textbf{Train.} Train each distinct set in the selected-only setting at rank 32 with 2 seeds, and evaluate on \emph{validation}. That is at most 10 runs (about 47 minutes).
+\item \textbf{Choose.} The highest mean validation accuracy wins. Validation noise is about $\pm$1.5\,pp, so if the top two are within 1.5\,pp the simpler definition wins, and (0) counts as simplest.
+\end{enumerate}
+
+\textbf{Interpretation.}
+\begin{itemize}
+\item \textbf{A directional definition, (i), (iii) or (ii), wins:} knowing \emph{which way} the circuits differ matters, not just where.
+\item \textbf{No definition beats \attr{}:} an early warning, before Experiment~2, that the success/failure contrast may add nothing.
+\end{itemize}
+
+\textbf{Descriptive add-on, not used for choosing.} We also fine-tune two ordinary LoRA $r{=}2$ models,
+rerun the attribution on them, and report how well each definition predicts where fine-tuning
+changes the model (Spearman $\rho$ across modules). This links our signal to \clora{}'s.
+
+\textbf{Caveats.}
+\begin{itemize}
+\item With 2 seeds and a 1k validation set, the winner's validation score is slightly optimistic. All final claims come from the test set in Experiment~2.
+\item The definition is chosen at 8 modules and reused at 4 and 20.
+\end{itemize}
+
+% ---------------------------------------------------------------------
+\subsection{Experiment 2 (RQ2): does \ours{} pick better modules when placement matters most?}
+\textbf{Purpose.} With adapters only on the chosen modules, nothing compensates for a bad choice, so
+differences between placement methods should be visible. They should be largest at small budgets.
+
+\textbf{Setup.}
+\begin{itemize}
+\item \textbf{Setting:} selected-only, rank 32.
+\item \textbf{Budgets:} 4, 8 and 20 modules (1, 2 and 5 layers' worth; 20 matches \clora{}'s 5 critical layers).
+\item \textbf{Methods:} \ours{}, \attr{} and \clora{} with the same 5 paired seeds, plus \rand{} with 5 different random placements.
+\item \textbf{Runs and data:} about 60 runs, evaluated on the 2k test set.
+\end{itemize}
+
+\textbf{Comparison.} The \emph{main comparison}, fixed in advance, is \ours{} vs.\ \attr{} at the smallest
+budget. For it we report the accuracy difference with a 95\% confidence interval, from a paired
+bootstrap over test problems pooled across the 5 seeds. Everything else is reported as mean $\pm$ sd
+(\cref{fig:skel}c, \cref{tab:rq2}).
+
+\textbf{Interpretation.}
+\begin{itemize}
+\item \textbf{\ours{} above \attr{}} shows the success/failure comparison helps choose modules.
+\item \textbf{\ours{} above \clora{}} shows we match or beat it without a preliminary fine-tuning run.
+\item \textbf{A gap that shrinks as the budget grows} supports the claim that placement matters most when adapters are scarce.
+\end{itemize}
+
+% ---------------------------------------------------------------------
+\subsection{Experiment 3 (RQ3): head-to-head in \clora{}'s own setting}
+\textbf{Purpose.} This tests the claim in exactly the setting the paper uses, so the comparison is fair to \clora{}.
+
+\textbf{Setup.}
+\begin{itemize}
+\item \textbf{Setting:} mixed, with rank 32 on 20 chosen modules (= 5 layers) and rank 8 on every other module.
+\item \textbf{Methods:} the same four as Experiment~2, with 5 seeds each.
+\item \textbf{Runs and data:} about 20 runs, evaluated on the test set.
+\end{itemize}
+
+\textbf{Comparison.} Paired difference against \clora{}, and seeds won (\cref{tab:rq3}).
+
+\textbf{Interpretation.}
+\begin{itemize}
+\item \textbf{\ours{} $>$ \clora{}:} supports the accuracy claim.
+\item \textbf{\ours{} $\approx$ \clora{} $\approx$ \rand{}:} placement does not matter in this setting, which is what our replication found. We report that as a finding, not as a win.
+\end{itemize}
+This is why Experiment~2, where placement should matter, carries the main claim.
+
+% ---------------------------------------------------------------------
+\subsection{Experiment 4 (RQ4): what does each part of \ours{} contribute?}
+\textbf{Purpose.} Small effects may add up across parts, so we measure each part in the context of the
+full method. All runs use the selected-only setting at 8 modules, with 5 seeds.
+
+\textbf{4a --- Edge-to-module mapping} (runs right after Experiment 1, because it fixes a design choice).
+\begin{itemize}
+\item \textbf{Variants:} \ours{} with the half-and-half rule, the source-only rule (\clora{}'s), and the destination-only rule.
+\item \textbf{Fair comparison:} the one-sided rules are averaged per possible edge, so neither favors early or late layers.
+\item \textbf{Choice:} the best rule on validation becomes \ours{}'s mapping from here on.
+\item \textbf{Reporting:} test accuracy for the other two rules goes into \cref{tab:rq4}.
+\end{itemize}
+
+\textbf{4b --- Remove one part at a time.} Each row replaces one part with its plain version:
+\begin{itemize}
+\item \textbf{No success/failure comparison:} this is \attr{}. It reuses Experiment~2's runs.
+\item \textbf{No categories:} pool all problems into one success/failure comparison. This needs 5 new runs.
+\item \textbf{One-sided mappings:} reuse the runs from 4a.
+\end{itemize}
+
+\textbf{Interpretation.} For each removed part we report the accuracy drop with a 95\% bootstrap
+confidence interval. If the interval includes 0, we report that part as ``not distinguishable''
+(\cref{tab:rq4}).
+
+% ---------------------------------------------------------------------
+\subsection{Compute estimate}
+\label{sec:compute}
+The estimate rests on two \emph{measured} costs from our replication on one A100 (40\,GB):
+\begin{itemize}
+\item \textbf{One LoRA training run} (4,500 problems, 4 epochs) took \textbf{4.7 minutes}. This was identical across all 16 replication runs, including different ranks and placements.
+\item \textbf{EAP-IG with 5 integration steps on 500 problems} took \textbf{4.2 minutes}, about 0.5\,s per problem.
+\end{itemize}
+Two adjustments for our setup:
+\begin{itemize}
+\item Per-example attribution keeps every problem's scores instead of summing them, which we assume adds 50\% overhead. That puts one attribution pass over the 2,500 calibration problems at about 30 minutes.
+\item Evaluating on 2,000 test problems takes well under a minute per run.
+\end{itemize}
+
+\begin{table}[!htb]
+\centering\footnotesize
+\caption{Compute estimate (A100-hours). Training: runs $\times$ 4.7\,min. Attribution: passes $\times$ $\sim$0.5\,h.}
+\label{tab:compute}
+\begin{tabular}{lp{6.6cm}rrr}
+\toprule
+Step & What runs & Training runs & Attribution passes & Hours \\
+\midrule
+Prep A & 8 + 2 random module runs, 6 random layer runs & 16 & --- & 1.3 \\
+Prep B & base-model attribution; circuits; shuffled-label null (CPU) & --- & 1 & 0.5 \\
+Prep C & \clora{}: LoRA $r{=}2$, then KL-metric attribution before and after & 1 & 2 & 1.1 \\
+Exp.\ 1 & $\leq$10 definition runs; + 2 LoRA $r{=}2$ models with attribution (descriptive) & 12 & 2 & 1.9 \\
+Exp.\ 2 & 3 budgets $\times$ (3 methods $\times$ 5 seeds + 5 random) & 60 & --- & 4.7 \\
+Exp.\ 3 & 3 methods $\times$ 5 seeds + 5 random & 20 & --- & 1.6 \\
+Exp.\ 4 & source-only, destination-only, pooled (5 seeds each) & 15 & --- & 1.2 \\
+\midrule
+Subtotal & & 124 & 5 & 12.3 \\
++25\% & reruns, loading, debugging & & & 3.1 \\
+\textbf{Total} & & & & \textbf{$\approx$15.4} \\
+\bottomrule
+\end{tabular}
+\end{table}
+The total is well under the roughly 50 A100-hours we have. This leaves room for items from \cref{sec:more}.
+
+% ---------------------------------------------------------------- skeleton figure
+\begin{figure}[!htb]
+\centering
+\begin{subfigure}[t]{0.32\linewidth}\centering
+\begin{tikzpicture}
+\begin{axis}[width=1.12\linewidth, height=4.3cm, ylabel={Val.\ acc.\ (\%)}, ymin=50, ymax=85,
+  xtick={1,2,3}, xticklabels={{module sets}, {seeds}, {layer sets}}, xticklabel style={font=\scriptsize},
+  yticklabel style={font=\scriptsize}, ylabel style={font=\scriptsize}, xmin=0.4, xmax=3.6,
+  ymajorgrids, grid style={gray!20}]
+\addplot[only marks, mark=*, cOurs!60, mark size=1.5pt] coordinates {(0.9,62)(0.95,71)(1.0,66)(1.05,74)(1.1,59)(0.92,69)(1.02,64)(1.08,77)};
+\addplot[only marks, mark=square*, cRand, mark size=1.5pt] coordinates {(1.95,70)(2.0,71.5)(2.05,69)};
+\addplot[only marks, mark=triangle*, cClora!70, mark size=1.8pt] coordinates {(2.9,67)(2.95,73)(3.0,63)(3.05,70)(3.1,75)(3.0,68)};
+\ph at (axis cs:2,56) {PLACEHOLDER};
+\end{axis}
+\end{tikzpicture}
+\caption{Prep A (pilot): spread across random placements vs.\ across seeds.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}\centering
+\begin{tikzpicture}
+\begin{axis}[width=1.12\linewidth, height=4.3cm, ybar, bar width=4pt, ymin=50, ymax=85,
+  ylabel={Val.\ acc.\ (\%)}, symbolic x coords={i,ii,iii,iv,A}, xtick=data,
+  xticklabels={(0),(i),(iii),(ii),\attr{}}, xticklabel style={font=\scriptsize},
+  yticklabel style={font=\scriptsize}, ylabel style={font=\scriptsize},
+  legend style={at={(0.5,1.02)},anchor=south,font=\scriptsize,legend columns=2},
+  ymajorgrids, grid style={gray!20}]
+\addplot[fill=cOurs!45, draw=cOurs] coordinates {(i,72) (ii,73) (iii,70) (iv,66) (A,69)};
+\addplot[fill=cOurs, draw=cOurs] coordinates {(i,71) (ii,74) (iii,69) (iv,65) (A,68)};
+\legend{seed 0, seed 1}
+\ph at (axis cs:iii,81) {PLACEHOLDER};
+\end{axis}
+\end{tikzpicture}
+\caption{Exp.\ 1 (RQ1): validation accuracy of each definition's top-8 set.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}\centering
+\begin{tikzpicture}
+\begin{axis}[width=1.12\linewidth, height=4.3cm, xmode=log, log basis x=2,
+  xlabel={Adapted modules}, ylabel={Test acc.\ (\%)}, xtick={4,8,20}, xticklabels={4,8,20},
+  xmin=3.3, xmax=24, ymin=40, ymax=88, ticklabel style={font=\scriptsize},
+  xlabel style={font=\scriptsize}, ylabel style={font=\scriptsize}, ymajorgrids, grid style={gray!20},
+  legend style={at={(0.98,0.03)},anchor=south east,font=\tiny}]
+\addplot[name path=rU, draw=none, forget plot] coordinates {(4,58)(8,68)(20,79)};
+\addplot[name path=rL, draw=none, forget plot] coordinates {(4,46)(8,60)(20,74)};
+\addplot[cRand!25, forget plot] fill between[of=rU and rL];
+\addplot[thick, cRand, dashed, mark=o, mark size=1.2pt] coordinates {(4,52)(8,64)(20,76.5)}; \addlegendentry{\rand{}}
+\addplot[thick, cAttr, mark=square*, mark size=1.2pt] coordinates {(4,57)(8,68)(20,78)}; \addlegendentry{\attr{}}
+\addplot[thick, cClora, mark=triangle*, mark size=1.4pt] coordinates {(4,56)(8,67)(20,78.5)}; \addlegendentry{\clora{}}
+\addplot[thick, cOurs, mark=*, mark size=1.2pt] coordinates {(4,62)(8,71)(20,79.5)}; \addlegendentry{\ours{}}
+\ph at (axis cs:7,82) {PLACEHOLDER};
+\end{axis}
+\end{tikzpicture}
+\caption{Exp.\ 2 (RQ2): accuracy vs.\ adapter budget (selected-only).}
+\end{subfigure}
+\caption{\textbf{Skeletons (placeholder values).}
+(a)~If placements spread much more than seeds, the setting can tell placement methods apart; layer vs.\ module spread picks the location unit.
+(b)~Which contrast between the success and failure circuits gives the best placement, and whether any beats \attr{}.
+(c)~Whether \ours{} sits above \attr{} and \clora{}, and whether the gap is largest at small budgets.}
+\label{fig:skel}
+\end{figure}
+
+% ---------------------------------------------------------------- skeleton tables
+\begin{table}[!htb]
+\centering\footnotesize
+\begin{minipage}[t]{0.44\linewidth}\centering
+\caption{\textbf{Skeleton.} Exp.\ 1 (RQ1): validation accuracy (\%) of each definition's top-8 modules (selected-only, rank 32).}
+\label{tab:rq1}
+\begin{tabular}{lcccc}
+\toprule
+Definition & Overlap$^\ast$ & Seed 0 & Seed 1 & Mean \\
+\midrule
+(0) differ & --/8 & -- & -- & -- \\
+(i) underused & --/8 & -- & -- & -- \\
+(iii) missing & --/8 & -- & -- & -- \\
+(ii) misleading & --/8 & -- & -- & -- \\
+\attr{} & --- & -- & -- & -- \\
+\bottomrule
+\multicolumn{5}{l}{\footnotesize $^\ast$ modules shared with \attr{}'s top 8.}
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.53\linewidth}\centering
+\caption{\textbf{Skeleton.} Exp.\ 2 (RQ2): test accuracy (\%), selected-only, mean over 5 paired seeds.}
+\label{tab:rq2}
+\begin{tabular}{lccc}
+\toprule
+Method & 4 mod. & 8 mod. & 20 mod. \\
+\midrule
+\rand{} (5 sets) & -- & -- & -- \\
+\attr{} & -- & -- & -- \\
+\clora{} & -- & -- & -- \\
+\ours{} & -- & -- & -- \\
+\midrule
+vs.\ \attr{} ($\Delta$, seeds won) & --\,(--/5) & --\,(--/5) & --\,(--/5) \\
+vs.\ \clora{} ($\Delta$, seeds won) & --\,(--/5) & --\,(--/5) & --\,(--/5) \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+
+\vspace{8pt}
+\begin{minipage}[t]{0.44\linewidth}\centering
+\caption{\textbf{Skeleton.} Exp.\ 3 (RQ3): \clora{}'s mixed setting, test set.}
+\label{tab:rq3}
+\begin{tabular}{lccc}
+\toprule
+Method & Acc. (\%) & Seeds won$^\ast$ & Extra FT \\
+\midrule
+Base model & -- & --- & 0 \\
+\rand{} & -- & --/5 & 0 \\
+\attr{} & -- & --/5 & 0 \\
+\clora{} & -- & --- & \textbf{1} \\
+\ours{} & -- & --/5 & 0 \\
+\bottomrule
+\multicolumn{4}{l}{\footnotesize $^\ast$ paired comparison against \clora{}.}
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.53\linewidth}\centering
+\caption{\textbf{Skeleton.} Exp.\ 4 (RQ4): ablation and mapping variants (8 modules, selected-only, test set).}
+\label{tab:rq4}
+\begin{tabular}{llcc}
+\toprule
+& Variant & Acc. (\%) & Seeds lower \\
+\midrule
+& full \ours{} & -- & --- \\
+4b & no success/failure (= \attr{}) & -- & --/5 \\
+4b & no categories (pooled) & -- & --/5 \\
+4a & source-only mapping & -- & --/5 \\
+4a & destination-only mapping & -- & --/5 \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\end{table}
+
+\FloatBarrier
+% =====================================================================
+\section{What we would test with more budget}
+\label{sec:more}
+Each item below was decided by reasoning rather than by experiment, in order to keep compute and
+scope manageable.
+
+\paragraph{More baselines.}
+\begin{itemize}
+\item \emph{Parameter matching:} at a fixed rank, MLP modules have 2.5$\times$ the parameters of \texttt{attention.dense}. Matching on parameters instead of module count would remove that difference.
+\item \emph{First $k$ layers:} a trivial heuristic, since \clora{} and \attr{} both favor early layers.
+\item \emph{Uniform:} the same parameter count spread over every module.
+\item \emph{Gradient size:} rank modules by the training loss's gradient, a common non-circuit signal.
+\item \emph{Best measured:} train each module alone and pick the best ones, a rough ceiling.
+\end{itemize}
+
+\paragraph{Stronger tests that weak points are real.}
+\begin{itemize}
+\item \emph{Other notions of weak:} edges whose contribution is \emph{inconsistent} across similar problems, a variability notion that does not fit the two-circuit contrast.
+\item \emph{Patching:} move failures' activations toward successes' and check whether the answers become correct.
+\item \emph{Prediction:} check whether weak-point scores predict which unseen problems fail.
+\item \emph{Usefulness map:} train each module alone and correlate its accuracy gain with its weak-point score.
+\end{itemize}
+
+\paragraph{Design alternatives we fixed by reasoning.}
+\begin{itemize}
+\item \emph{Metric and corruption:} the other metric and corruption combinations, especially \clora{}'s operator flip. These were ruled out because the base model almost never confuses operators.
+\item \emph{Scoring rules:} raw instead of normalized scores; scoring a module by its single weakest edge instead of the sum; weighting categories by their failure counts instead of equally.
+\item \emph{Categories:} found automatically by clustering problems on their attribution patterns, instead of defined by hand.
+\item \emph{Matching:} explicit difficulty matching of successes to failures.
+\item \emph{Hyperparameters:} tuning the learning rate instead of using \clora{}'s fixed values.
+\end{itemize}
+
+\paragraph{Scope.}
+\begin{itemize}
+\item \emph{Graph-aware selection:} favor modules where a deficit starts, or cover distinct weak pathways (submodular). IFCLoRA already covers graph-based placement, so we dropped this.
+\item \emph{All edges:} score every edge instead of only circuit edges, to look for weak paths the circuit missed.
+\item \emph{More random placements:} 20--30 random sets per budget for a proper null distribution.
+\item \emph{A second task:} for example \clora{}'s two-step $(x\pm y)\cdot z$, with success judged per step, because the base model gets only 0.9\% right overall.
+\item \emph{Llama-2-7B:} the model used for RAFT~\cite{raft}. Add/sub saturates there, at about 99\% even with $r{=}2$.
+\item \emph{Locations below modules:} per-head adapters, which change the adapter's structure. That is partner~1's area.
+\item \emph{Interactions:} searching over \emph{sets} of modules instead of ranking them one at a time.
+\item \emph{The replication gap:} rerunning \clora{} with the authors' exact settings to see whether the paper's 5-point gap reproduces.
+\end{itemize}
+
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\bibitem{circuitlora} X.~Wang, Y.~Hu, W.~Du, R.~Cheng, B.~Wang, D.~Zou. Towards Understanding Fine-Tuning Mechanisms of LLMs via Circuit Analysis. ICML 2025. arXiv:2502.11812.
+\bibitem{lora} E.~J.~Hu et al. LoRA: Low-Rank Adaptation of Large Language Models. ICLR 2022. arXiv:2106.09685.
+\bibitem{adalora} Q.~Zhang et al. AdaLoRA: Adaptive Budget Allocation for Parameter-Efficient Fine-Tuning. ICLR 2023. arXiv:2303.10512.
+\bibitem{lisa} R.~Pan, X.~Liu, S.~Diao, R.~Pi, J.~Zhang, C.~Han, T.~Zhang. LISA: Layerwise Importance Sampling for Memory-Efficient Large Language Model Fine-Tuning. NeurIPS 2024. arXiv:2403.17919.
+\bibitem{sublora} Y.~Gao, V.~Y.~F.~Tan. Automatic Rank Determination for Low-Rank Adaptation via Submodular Function Maximization. arXiv:2507.01841, 2025.
+\bibitem{ifclora} W.~Zhang, X.~Liu, Y.~Cheng. IFCLoRA: Topology-Aware Rank Allocation for Parameter-Efficient Fine-Tuning. arXiv:2607.22251, 2026.
+\bibitem{ioi} K.~Wang, A.~Variengien, A.~Conmy, B.~Shlegeris, J.~Steinhardt. Interpretability in the Wild: A Circuit for Indirect Object Identification in GPT-2 Small. ICLR 2023.
+\bibitem{acdc} A.~Conmy, A.~N.~Mavor-Parker, A.~Lynch, S.~Heimersheim, A.~Garriga-Alonso. Towards Automated Circuit Discovery for Mechanistic Interpretability. NeurIPS 2023.
+\bibitem{eap} A.~Syed, C.~Rager, A.~Conmy. Attribution Patching Outperforms Automated Circuit Discovery. BlackboxNLP 2024. arXiv:2310.10348.
+\bibitem{eapig} M.~Hanna, S.~Pezzelle, Y.~Belinkov. Have Faith in Faithfulness: Going Beyond Circuit Overlap When Finding Model Mechanisms. COLM 2024.
+\bibitem{prakash2024} N.~Prakash, T.~Rott~Shaham, T.~Haklay, Y.~Belinkov, D.~Bau. Fine-Tuning Enhances Existing Mechanisms: A Case Study on Entity Tracking. ICLR 2024. arXiv:2402.14811.
+\bibitem{jain2024} S.~Jain, R.~Kirk, E.~S.~Lubana, R.~P.~Dick, H.~Tanaka, T.~Rockt\"aschel, E.~Grefenstette, D.~Krueger. Mechanistically Analyzing the Effects of Fine-Tuning on Procedurally Defined Tasks. ICLR 2024. arXiv:2311.12786.
+\bibitem{zhang2024} W.~Zhang et al. Interpreting and Improving Large Language Models in Arithmetic Calculation. ICML 2024. arXiv:2409.01659.
+\bibitem{stolfo2023} A.~Stolfo, Y.~Belinkov, M.~Sachan. A Mechanistic Interpretation of Arithmetic Reasoning in Language Models using Causal Mediation Analysis. EMNLP 2023. arXiv:2305.15054.
+\bibitem{nikankin2025} Y.~Nikankin, A.~Reusch, A.~Mueller, Y.~Belinkov. Arithmetic Without Algorithms: Language Models Solve Math with a Bag of Heuristics. ICLR 2025. arXiv:2410.21272.
+\bibitem{quirke2024} P.~Quirke, F.~Barez. Understanding Addition in Transformers. ICLR 2024. arXiv:2310.13121.
+\bibitem{lindsey2025} J.~Lindsey et al. On the Biology of a Large Language Model. Transformer Circuits Thread, 2025.
+\bibitem{merullo2024} J.~Merullo, C.~Eickhoff, E.~Pavlick. Circuit Component Reuse Across Tasks in Transformer Language Models. ICLR 2024. arXiv:2310.08744.
+\bibitem{michaud2023} E.~J.~Michaud, Z.~Liu, U.~Girit, M.~Tegmark. The Quantization Model of Neural Scaling. NeurIPS 2023. arXiv:2303.13506.
+\bibitem{pythia} S.~Biderman et al. Pythia: A Suite for Analyzing Large Language Models Across Training and Scaling. ICML 2023.
+\bibitem{raft} T.~Zhang, S.~G.~Patil, N.~Jain, S.~Shen, M.~Zaharia, I.~Stoica, J.~E.~Gonzalez. RAFT: Adapting Language Model to Domain Specific RAG. COLM 2024. arXiv:2403.10131.
+\end{thebibliography}
+
+\end{document}
