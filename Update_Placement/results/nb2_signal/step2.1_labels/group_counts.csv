@@ -1,0 +1,13 @@
+category,group,n,success,failure,dropped
+addsub/add/carry/1-100,large,251,38,213,False
+addsub/add/carry/1-100,small,252,103,149,False
+addsub/add/nocarry/301-500,large,952,16,936,True
+addsub/add/nocarry/301-500,small,1048,100,948,False
+addsub/sub/borrow/101-300,large,221,34,187,False
+addsub/sub/borrow/101-300,small,186,40,146,False
+addsub/sub/noborrow/301-500,large,280,42,238,False
+addsub/sub/noborrow/301-500,small,263,52,211,False
+function/slope1-10,large,109,51,58,False
+function/slope1-10,small,118,73,45,False
+function/slope11-20,large,341,42,299,False
+function/slope11-20,small,356,83,273,False

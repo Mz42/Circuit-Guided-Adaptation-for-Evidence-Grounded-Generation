@@ -681,7 +681,7 @@ NB5 = [
     assert os.path.exists(RAFT_HARNESS), f"step 5.8 needs the RAFT harness at {RAFT_HARNESS} (copy RAFT/ there)"
     # llama_branch (NB1 step 1.5): "arith" = Llama-2 arithmetic has room for placement to matter (path A); "raft_only" = path B.
     PATH = "A" if D["llama_branch"] == "arith" else "B"
-    KNOB = D["llama_knob"] or {}                                   # {"setting", "budget", "train_size"}; None on path B
+    KNOB = D["llama_knob"] or {}                                   # {"setting", "budget", "train_size", "ceiling_lr", "train"}; None on path B
     LLAMA_BUDGET = KNOB.get("budget", "medium")                    # step 1.5 option 2: small budget
     # train problems per cell (NB1 step 1.5, D53): the per-cell size the gap was found at; older decisions files
     # without "train" fall back to the old totals

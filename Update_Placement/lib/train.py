@@ -221,7 +221,8 @@ def run(cfg: RunConfig, runs_csv: str, out_dir: str) -> dict:
     row = {"run_id": run_id}
     for k, v in asdict(cfg).items():
         row[k] = json.dumps(v) if isinstance(v, (dict, list)) or k == "placement" else v
-    row |= {"n_params": n_params, "train_loss": train_loss} | acc | {"minutes": (time.time() - t0) / 60}
+    row |= {"n_params": n_params, "train_loss": train_loss} | acc | {"minutes": (time.time() - t0) / 60,
+                                                         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"}
     if cfg.checkpoints_at:
         row["checkpoint_acc"] = json.dumps(callback.checkpoint_acc)
     wb.log({f"final/{k}": v for k, v in acc.items()} | {"n_params": n_params, "minutes": row["minutes"]})

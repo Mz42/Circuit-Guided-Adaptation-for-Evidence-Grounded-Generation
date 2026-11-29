@@ -865,6 +865,140 @@
       "value": 9.784558870395024,
       "evidence": "step 1.5: mean minutes of the 2 option-1 Llama-2 runs (random placement and ceiling, 3644 problems), scaled to Notebook 5's train size",
       "date": "2026-11-29T16:16:40"
+    },
+    {
+      "nb": "nb2_signal",
+      "key": "calib_size",
+      "value": {
+        "tag": "f66c1fa8",
+        "total": 3425,
+        "pool": 4377,
+        "per_cell": {
+          "addsub/add/carry/1-100": 503,
+          "addsub/add/nocarry/301-500": 1048,
+          "addsub/sub/borrow/101-300": 407,
+          "addsub/sub/noborrow/301-500": 543,
+          "function/slope1-10": 227,
+          "function/slope11-20": 697
+        },
+        "per_group": {
+          "addsub/add/carry/1-100|large": {
+            "n": 251,
+            "success": 38,
+            "failure": 213
+          },
+          "addsub/add/carry/1-100|small": {
+            "n": 252,
+            "success": 103,
+            "failure": 149
+          },
+          "addsub/add/nocarry/301-500|large": {
+            "n": 952,
+            "success": 16,
+            "failure": 936
+          },
+          "addsub/add/nocarry/301-500|small": {
+            "n": 1048,
+            "success": 100,
+            "failure": 948
+          },
+          "addsub/sub/borrow/101-300|large": {
+            "n": 221,
+            "success": 34,
+            "failure": 187
+          },
+          "addsub/sub/borrow/101-300|small": {
+            "n": 186,
+            "success": 40,
+            "failure": 146
+          },
+          "addsub/sub/noborrow/301-500|large": {
+            "n": 280,
+            "success": 42,
+            "failure": 238
+          },
+          "addsub/sub/noborrow/301-500|small": {
+            "n": 263,
+            "success": 52,
+            "failure": 211
+          },
+          "function/slope1-10|large": {
+            "n": 109,
+            "success": 51,
+            "failure": 58
+          },
+          "function/slope1-10|small": {
+            "n": 118,
+            "success": 73,
+            "failure": 45
+          },
+          "function/slope11-20|large": {
+            "n": 341,
+            "success": 42,
+            "failure": 299
+          },
+          "function/slope11-20|small": {
+            "n": 356,
+            "success": 83,
+            "failure": 273
+          }
+        },
+        "dropped_groups": {
+          "addsub/add/nocarry/301-500|large": "would need ~833 more problems (has 952; GROUP_MAX 1600)"
+        },
+        "exhausted_cells": {},
+        "cap_override": {
+          "addsub/add/nocarry/301-500": 3200
+        },
+        "group_max_override": {
+          "addsub/add/nocarry/301-500": 1600
+        },
+        "path": "outputs/data/pythia/calibration.csv",
+        "state": "outputs/data/pythia/calibration_state.json"
+      },
+      "evidence": "step 2.1: target \u2265 30 successes and failures per group; caps 2000/category, 8000 total, GROUP_MAX 1000; per-cell exceptions (D65): caps {'addsub/add/nocarry/301-500': 3200}, GROUP_MAX {'addsub/add/nocarry/301-500': 1600}; 1 groups dropped",
+      "date": "2026-11-29T19:01:58"
+    },
+    {
+      "nb": "nb2_signal",
+      "key": "ig_steps",
+      "value": 5,
+      "evidence": "step 2.3 on 100 problems: AttrSize medium-budget overlap (fraction shared) 1.00 (need \u2265 0.8), median Spearman 0.963 (guide \u2265 0.9)",
+      "date": "2026-11-29T19:06:16"
+    },
+    {
+      "nb": "nb2_signal",
+      "key": "use_null",
+      "value": false,
+      "evidence": "step 2.7: null-on/off agreement (fraction shared) 0.30 (use if < 0.8) and stability (mean Jaccard) null-on 0.37 (20 resamples; reference and each resample 50 shuffles) vs off 0.91 (100 resamples)",
+      "date": "2026-11-29T19:37:21"
+    },
+    {
+      "nb": "nb2_signal",
+      "key": "signal_ok",
+      "value": {
+        "ok": true,
+        "status": "pass",
+        "passing_definitions": [
+          "differ",
+          "underused"
+        ],
+        "stability": {
+          "differ": 0.9092,
+          "underused": 0.971,
+          "missing": 0.8988,
+          "misleading": 0.8865
+        },
+        "overlap_attrsize": {
+          "differ": 0.7,
+          "underused": 0.6,
+          "missing": 0.8,
+          "misleading": 0.8
+        },
+        "retry": false
+      },
+      "evidence": "step 2.7 (medium budget, module unit, half rule, null off): stability (mean Jaccard) \u2265 0.5 and AttrSize overlap (fraction shared) \u2264 0.7",
+      "date": "2026-11-29T19:37:21"
     }
   ],
   "screen_results": {
@@ -1329,5 +1463,115 @@
   "llama_branch": "raft_only",
   "llama_cells": {},
   "llama_knob": null,
-  "llama_run_minutes": 9.784558870395024
+  "llama_run_minutes": 9.784558870395024,
+  "calib_size": {
+    "tag": "f66c1fa8",
+    "total": 3425,
+    "pool": 4377,
+    "per_cell": {
+      "addsub/add/carry/1-100": 503,
+      "addsub/add/nocarry/301-500": 1048,
+      "addsub/sub/borrow/101-300": 407,
+      "addsub/sub/noborrow/301-500": 543,
+      "function/slope1-10": 227,
+      "function/slope11-20": 697
+    },
+    "per_group": {
+      "addsub/add/carry/1-100|large": {
+        "n": 251,
+        "success": 38,
+        "failure": 213
+      },
+      "addsub/add/carry/1-100|small": {
+        "n": 252,
+        "success": 103,
+        "failure": 149
+      },
+      "addsub/add/nocarry/301-500|large": {
+        "n": 952,
+        "success": 16,
+        "failure": 936
+      },
+      "addsub/add/nocarry/301-500|small": {
+        "n": 1048,
+        "success": 100,
+        "failure": 948
+      },
+      "addsub/sub/borrow/101-300|large": {
+        "n": 221,
+        "success": 34,
+        "failure": 187
+      },
+      "addsub/sub/borrow/101-300|small": {
+        "n": 186,
+        "success": 40,
+        "failure": 146
+      },
+      "addsub/sub/noborrow/301-500|large": {
+        "n": 280,
+        "success": 42,
+        "failure": 238
+      },
+      "addsub/sub/noborrow/301-500|small": {
+        "n": 263,
+        "success": 52,
+        "failure": 211
+      },
+      "function/slope1-10|large": {
+        "n": 109,
+        "success": 51,
+        "failure": 58
+      },
+      "function/slope1-10|small": {
+        "n": 118,
+        "success": 73,
+        "failure": 45
+      },
+      "function/slope11-20|large": {
+        "n": 341,
+        "success": 42,
+        "failure": 299
+      },
+      "function/slope11-20|small": {
+        "n": 356,
+        "success": 83,
+        "failure": 273
+      }
+    },
+    "dropped_groups": {
+      "addsub/add/nocarry/301-500|large": "would need ~833 more problems (has 952; GROUP_MAX 1600)"
+    },
+    "exhausted_cells": {},
+    "cap_override": {
+      "addsub/add/nocarry/301-500": 3200
+    },
+    "group_max_override": {
+      "addsub/add/nocarry/301-500": 1600
+    },
+    "path": "outputs/data/pythia/calibration.csv",
+    "state": "outputs/data/pythia/calibration_state.json"
+  },
+  "ig_steps": 5,
+  "use_null": false,
+  "signal_ok": {
+    "ok": true,
+    "status": "pass",
+    "passing_definitions": [
+      "differ",
+      "underused"
+    ],
+    "stability": {
+      "differ": 0.9092,
+      "underused": 0.971,
+      "missing": 0.8988,
+      "misleading": 0.8865
+    },
+    "overlap_attrsize": {
+      "differ": 0.7,
+      "underused": 0.6,
+      "missing": 0.8,
+      "misleading": 0.8
+    },
+    "retry": false
+  }
 }

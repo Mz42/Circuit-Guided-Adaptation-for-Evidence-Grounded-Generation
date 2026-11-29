@@ -173,7 +173,7 @@ def test_run_and_cache(tmp_path, monkeypatch):
     assert len(df) == 1
     for col in ["run_id", "notebook", "step", "method", "model_id", "placement", "lr", "lr_other", "seed",
                 "budget", "train_csv", "eval_csv", "eval_split", "epochs", "n_params", "train_loss", "acc",
-                "acc_addsub/add", "acc_addsub/sub", "minutes", "checkpoint_acc"]:
+                "acc_addsub/add", "acc_addsub/sub", "minutes", "gpu", "checkpoint_acc"]:
         assert col in df.columns, col
     assert json.loads(df.placement[0]) == placement
     ck = json.loads(df.checkpoint_acc[0])

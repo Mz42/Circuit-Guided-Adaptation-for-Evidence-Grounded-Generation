@@ -90,7 +90,7 @@ No commits are needed to move code. Git is only for sharing with the team when y
 
 ### 2.3 Everyday loop
 1. Edit code locally. Notebooks are generated: edit `notebooks/_build_nb1_3.py` or `_build_nb4_6.py` and run it, never the `.ipynb` directly. Then **close any open Colab tabs** and run `./Update_Placement/sync.sh push`.
-2. In Drive (web), open `ContrastLoRA/code/notebooks/NBx_….ipynb` → **Open with → Google Colab**. Set **Runtime → Change runtime type → A100 GPU** (or H100) with **High-RAM** and **Runtime version: Latest** (Python 3.13). The setup cell stops if the GPU is under 80 GB (Colab can silently hand out an L4; D61).
+2. In Drive (web), open `ContrastLoRA/code/notebooks/NBx_….ipynb` → **Open with → Google Colab**. Set **Runtime → Change runtime type →** any free 80GB GPU (A100, H100, G4; D67) with **High-RAM** and **Runtime version: Latest** (Python 3.13). The setup cell stops if the GPU is under 80 GB (Colab can silently hand out an L4; D61).
 3. **Run all.** The first cell mounts Drive, installs the pinned library versions from `lib/requirements.txt`, and imports the library. **On a fresh machine it restarts the runtime once** (numpy/pandas versions); when it reconnects, **Run all again**. Results go to `ContrastLoRA/outputs/`.
 4. The last cell unmounts Drive and releases the GPU, so an overnight run stops billing when it finishes.
 5. When it finishes (or the next morning): `./Update_Placement/sync.sh pull`. Results (json/csv/png/md) now sit in `Update_Placement/results/`; notebooks are not pulled back.
@@ -295,7 +295,7 @@ Yes: I write this code. **Rule: wherever the CircuitLoRA authors (repo `Xu0615/F
 - **Data:** calibration (the starting pool from step 1.4, topped up here).
 - **What we do:** run base Pythia on the calibration pool and mark each problem as success or failure.
 - **The comparison is made within answer-size groups.** Within a category, successes tend to have small answers and failures large ones. Comparing all successes with all failures would mostly measure "small vs large numbers". So each category is split into two answer-size groups at its median answer (small half, large half), successes and failures are compared within each group, and the results are averaged.
-- **How we decide the calibration size:** keep adding fresh problems until **every answer-size group in every category has ≥ 30 successes and ≥ 30 failures**, up to 2,000 problems per category and ~8,000 in total. A group that would need more than ~1,000 problems, or still falls short, is dropped and reported.
+- **How we decide the calibration size:** keep adding fresh problems until **every answer-size group in every category has ≥ 30 successes and ≥ 30 failures**, up to 2,000 problems per category and ~8,000 in total. A group that would need more than ~1,000 problems, or still falls short, is dropped and reported. Exception: addsub/add/nocarry/301-500 gets 3,200 problems per category and a group limit of 1,600 (D65).
 - **Recorded:** the calibration size and the counts per group.
 
 ### Step 2.2: Make corrupted twins
@@ -333,7 +333,7 @@ Yes: I write this code. **Rule: wherever the CircuitLoRA authors (repo `Xu0615/F
   - **Difference from AttrSize:** measure how much ContrastLoRA's top modules overlap with AttrSize's.
   - **Null on or off:** compare the version with the null comparison against the one without.
 - **How we decide** (these thresholds are guides, not hard cutoffs: the notebook flags borderline results and you make the call):
-  - **Signal is real** if the default definition's top modules have **stability ≥ 0.5** and **overlap with AttrSize ≤ 0.7**. If the default fails but another definition passes, continue and flag it.
+  - **Signal is real** if the default definition's top modules have **stability ≥ 0.5** and **overlap with AttrSize ≤ 0.7**. If the default fails but another definition passes, continue and flag it. If none passes but one misses each failed guide by ≤ 0.05, it counts as a flagged weak pass and we continue; a larger miss takes the retry path (D66).
   - **Use the null comparison** only if it changes the top modules noticeably (agreement < 0.8) **and** makes them more stable. Otherwise leave it off, since it's simpler.
 - **If the signal isn't real:** retry with 20 IG steps and a larger calibration set. If it still fails, continue Notebooks 3–4 as an honest negative test ("the success/failure comparison adds nothing beyond attribution size"), and don't recommend ContrastLoRA for RAFT.
 

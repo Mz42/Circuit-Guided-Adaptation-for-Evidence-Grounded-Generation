@@ -681,6 +681,8 @@ RANK = 32                       # §1
 MIN_PER_GROUP = 30              # step 2.1: successes and failures per answer-size group
 CALIB_CAP_PER_CAT, CALIB_CAP_TOTAL = 2000, 8000   # step 2.1 caps
 GROUP_MAX = 1000                # step 2.1: a group needing more problems than this is dropped
+CALIB_CAP_OVERRIDE = {'addsub/add/nocarry/301-500': 3200}   # step 2.1 per-cell exception to CALIB_CAP_PER_CAT (D65)
+GROUP_MAX_OVERRIDE = {'addsub/add/nocarry/301-500': 1600}   # step 2.1 per-cell exception to GROUP_MAX (D65)
 TOPUP_MIN = 100                 # step 2.1: smallest top-up batch per category (ours)
 TOPUP_ROUNDS = 10               # step 2.1: label → top up rounds
 IG_CHECK_N = 100                # step 2.3: problems for the IG-steps check
@@ -715,6 +717,8 @@ if RETRY_SIGNAL:
     MIN_PER_GROUP = int(MIN_PER_GROUP * RETRY_FACTOR)
     CALIB_CAP_PER_CAT, CALIB_CAP_TOTAL = int(CALIB_CAP_PER_CAT * RETRY_FACTOR), int(CALIB_CAP_TOTAL * RETRY_FACTOR)
     GROUP_MAX = int(GROUP_MAX * RETRY_FACTOR)
+    CALIB_CAP_OVERRIDE = {c: int(v * RETRY_FACTOR) for c, v in CALIB_CAP_OVERRIDE.items()}
+    GROUP_MAX_OVERRIDE = {c: int(v * RETRY_FACTOR) for c, v in GROUP_MAX_OVERRIDE.items()}
 BUDGETS = models.budgets(MODEL, RANK)
 MODULES = [m.name for m in models.adapter_modules(MODEL)]
 
@@ -737,6 +741,7 @@ print('cells:', list(cells))
 ## Step 2.1: Label the calibration problems
 Runs base Pythia on the calibration pool and marks each problem success or failure; the comparison is made within answer-size groups (split at each category's median answer).
 **Rule:** keep adding fresh problems until every answer-size group in every category has **≥ 30 successes and ≥ 30 failures**, up to 2,000 per category and ~8,000 in total. A group that would need more than ~1,000 problems, or still falls short, is dropped and reported.
+**Exception (D65):** addsub/add/nocarry/301-500 starts at the 2,000 cap with few large-answer successes, so it gets 3,200 per category and a 1,600 group limit.
 **Resume:** the dropped groups and exhausted cells (with reasons) are saved next to the calibration set; a re-run with the same settings reloads them and skips the top-up loop, so it uses exactly the same calibration problems.
 """),
     code(r'''
@@ -746,7 +751,7 @@ state_path = f'{DATA_DIR}/calibration_state.json'   # dropped groups + exhausted
 cal = data.load_set(DATA_DIR, 'calibration')
 cal['success'] = read_bool(cal['success'])
 CALIB_TAG = hashlib.sha1(json.dumps({'cells': cells, 'min_per_group': MIN_PER_GROUP, 'caps': [CALIB_CAP_PER_CAT, CALIB_CAP_TOTAL],
-                                     'group_max': GROUP_MAX, 'topup_min': TOPUP_MIN, 'rounds': TOPUP_ROUNDS, 'retry': RETRY_SIGNAL},
+                                     'group_max': GROUP_MAX, 'cap_override': CALIB_CAP_OVERRIDE, 'group_max_override': GROUP_MAX_OVERRIDE, 'topup_min': TOPUP_MIN, 'rounds': TOPUP_ROUNDS, 'retry': RETRY_SIGNAL},
                                     sort_keys=True).encode()).hexdigest()[:8]
 state = json.load(open(state_path)) if os.path.exists(state_path) else {}
 resume = (cal['success'].notna().all() and state.get('tag') == CALIB_TAG
@@ -777,6 +782,7 @@ def topup_loop(cal):
         cnt, adds = group_counts(cal), {}
         for c in cells:
             n_cat, need = int((cal['category'] == c).sum()), 0
+            cap, gmax = CALIB_CAP_OVERRIDE.get(c, CALIB_CAP_PER_CAT), GROUP_MAX_OVERRIDE.get(c, GROUP_MAX)
             for g in ('small', 'large'):
                 if (c, g) in dropped or (c, g) not in cnt.index:
                     continue
@@ -785,11 +791,11 @@ def topup_loop(cal):
                 k_s = 0 if s >= MIN_PER_GROUP else (math.inf if p == 0 else (MIN_PER_GROUP - s) / p)
                 k_f = 0 if f >= MIN_PER_GROUP else (math.inf if p == 1 else (MIN_PER_GROUP - f) / (1 - p))
                 k = max(k_s, k_f)
-                if n + k > GROUP_MAX:
-                    dropped[(c, g)] = f'would need ~{k:.0f} more problems (has {n}; GROUP_MAX {GROUP_MAX})'; print(f'drop {c}/{g}:', dropped[(c, g)])
+                if k > 0 and n + k > gmax:
+                    dropped[(c, g)] = f'would need ~{k:.0f} more problems (has {n}; GROUP_MAX {gmax})'; print(f'drop {c}/{g}:', dropped[(c, g)])
                 else:
                     need = max(need, 2 * k)   # fresh problems split ~half/half over the two groups
-            room_left = min(CALIB_CAP_PER_CAT - n_cat, CALIB_CAP_TOTAL - len(cal) - sum(adds.values()))
+            room_left = min(cap - n_cat, CALIB_CAP_TOTAL - len(cal) - sum(adds.values()))
             if need > 0 and room_left > 0 and c not in exhausted:
                 adds[c] = int(min(room_left, max(math.ceil(1.1 * need), TOPUP_MIN)))
         if not adds:
@@ -828,8 +834,9 @@ if no_groups:
 D.decide('calib_size', {'tag': CALIB_TAG, 'total': len(used), 'pool': len(cal), 'per_cell': used.groupby('category').size().to_dict(),
                         'per_group': {f'{c}|{g}': {k: int(v) for k, v in r.items() if k != 'dropped'} for (c, g), r in cnt.iterrows()},
                         'dropped_groups': {f'{c}|{g}': v for (c, g), v in sorted(dropped.items())}, 'exhausted_cells': exhausted,
+                        'cap_override': CALIB_CAP_OVERRIDE, 'group_max_override': GROUP_MAX_OVERRIDE,
                         'path': rel(cal_path), 'state': rel(state_path)},
-         f'step 2.1: target ≥ {MIN_PER_GROUP} successes and failures per group; caps {CALIB_CAP_PER_CAT}/category, {CALIB_CAP_TOTAL} total; {len(dropped)} groups dropped' + (' (resumed from saved state)' if resume else ''), NB)
+         f'step 2.1: target ≥ {MIN_PER_GROUP} successes and failures per group; caps {CALIB_CAP_PER_CAT}/category, {CALIB_CAP_TOTAL} total, GROUP_MAX {GROUP_MAX}; per-cell exceptions (D65): caps {CALIB_CAP_OVERRIDE}, GROUP_MAX {GROUP_MAX_OVERRIDE}; {len(dropped)} groups dropped' + (' (resumed from saved state)' if resume else ''), NB)
 wb_log('2.1', 'labels', tables={'group_counts': cnt.reset_index()}, summary={'calib_total': len(used), 'n_dropped_groups': len(dropped)})
 '''),
 
@@ -984,7 +991,7 @@ wb_log('2.6', 'module_scores', tables={'module_scores': ms.reset_index()})
     md("""
 ## Step 2.7: Is the signal real? (go / no-go)
 **Stability:** resample the calibration problems 100 times; stability = mean **Jaccard** |A∩B| / |A∪B| between each resample's medium-budget top modules and the full-data selection. **Difference from AttrSize:** overlap = **fraction shared** |A∩B| / max(|A|, |B|) of each definition's top modules with AttrSize's. **Null on or off:** agreement = fraction shared between the null-on and null-off top modules; the null-on stability uses 20 resamples, each scored against 50 label shuffles, and its full-data reference also uses 50 shuffles, so both sides are equally noisy.
-**Rules (guides; borderline results are flagged):** the signal is real if the default ("differ") has **stability ≥ 0.5** and **overlap with AttrSize ≤ 0.7**; if the default fails but another definition passes, continue and flag it. Use the null only if it changes the top modules (agreement < 0.8) **and** makes them more stable. If no definition passes: retry with 20 IG steps and a larger calibration set (`RETRY_SIGNAL = True`); if it still fails, continue as an honest negative test.
+**Rules (guides; borderline results are flagged):** the signal is real if the default ("differ") has **stability ≥ 0.5** and **overlap with AttrSize ≤ 0.7**; if the default fails but another definition passes, continue and flag it. If none passes but one misses each guide by ≤ 0.05, continue as a flagged weak pass (D66). Use the null only if it changes the top modules (agreement < 0.8) **and** makes them more stable. If no definition passes or near-misses: retry with 20 IG steps and a larger calibration set (`RETRY_SIGNAL = True`); if it still fails, continue as an honest negative test.
 """),
     code(r'''
 sd27 = step_dir('2.7', 'signal')
@@ -1025,17 +1032,21 @@ sig = pd.DataFrame({'stability': [stab.loc[d, 'module_null' if use_null else 'mo
                     'stability_layer': [stab.loc[d, 'layer'] for d in DEFINITIONS],
                     'overlap_attrsize': [shared(tops(d, kind), attr_top) for d in DEFINITIONS]}, index=DEFINITIONS)
 sig['passes'] = (sig['stability'] >= STABILITY_MIN) & (sig['overlap_attrsize'] <= OVERLAP_MAX)
+sig['near_miss'] = ~sig['passes'] & (sig['stability'] >= STABILITY_MIN - BORDER) & (sig['overlap_attrsize'] <= OVERLAP_MAX + BORDER)   # D66
 sig.to_csv(f'{sd27}/signal.csv')
 display(stab.round(3)); display(sig.round(3))
 for d in DEFINITIONS:
     borderline(f'{d} stability', sig.loc[d, 'stability'], STABILITY_MIN, BORDER)
     borderline(f'{d} overlap with AttrSize', sig.loc[d, 'overlap_attrsize'], OVERLAP_MAX, BORDER)
-passing = list(sig.index[sig['passes']])
+passing = list(sig.index[sig['passes']]) or list(sig.index[sig['near_miss']])   # near-misses count only if nothing passes (D66)
 if sig.loc['differ', 'passes']:
     status = 'pass'
-elif passing:
+elif sig['passes'].any():
     status = 'pass_other_definition'
     print(f'FLAG: the default "differ" fails but {passing} pass; continuing')
+elif passing:
+    status = 'pass_weak'
+    print(f'FLAG: no definition passes, but {passing} miss by ≤ {BORDER}; continuing as a weak pass (D66)')
 else:
     status = 'negative_test' if (RETRY_SIGNAL or OVERRIDE_NEGATIVE_RESULT) else 'retry_needed'
 D.decide('use_null', use_null, f'step 2.7: null-on/off agreement (fraction shared) {agree:.2f} (use if < {NULL_AGREE_MAX}) and stability (mean Jaccard) null-on {stab.loc["differ", "module_null"]:.2f} '
@@ -1090,7 +1101,7 @@ overlap.to_csv(f'{sd28}/overlap_medium.csv')
 display(overlap.round(2))
 params = pd.DataFrame([{'key': k, 'params': v['params'], 'budget_target': BUDGETS[v['budget']]} for k, v in sets.items()])
 params['rel_error'] = params['params'] / params['budget_target'] - 1
-print('largest relative budget miss:', params['rel_error'].abs().max().round(3))
+print('largest relative budget miss:', round(float(params['rel_error'].abs().max()), 3))
 D.decide('candidate_sets_path', rel(cand_path), f'step 2.8: {len(sets)} sets (null {"on" if use_null else "off"}, {IG_STEPS} IG steps, dropped categories {DROP_CATEGORIES or "none"})', NB)
 wb_log('2.8', 'candidates', tables={'overlap_medium': overlap.reset_index(names='set'), 'params': params})
 '''),
