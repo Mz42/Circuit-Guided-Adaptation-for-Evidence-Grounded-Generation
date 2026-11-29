@@ -240,8 +240,10 @@ MIN_PER_GROUP = 30              # §1 / step 1.2: successes and failures needed 
 CALIB_CAP_PER_CAT, CALIB_CAP_TOTAL = 2000, 8000   # §1 table: calibration caps
 RANK = 32                       # §1: rank for every chosen location
 RANDOM_LR = 4e-4                # step 1.3: random placements A and B (CircuitLoRA's rate for chosen locations)
-FULL_FT_LR = 5e-6               # step 1.3: full fine-tuning ceiling candidate
-LORA_ALL_LR = 3e-4              # step 1.3: rank-32 LoRA on all modules (also step 1.5's rank-64 ceiling)
+# ceiling learning rates (D63): each is tried, the best overall screen-eval accuracy is used; the first is the
+# original rate, which keeps its original run name so its cached run is reused
+FULL_FT_LRS = (5e-6, 2e-5)      # step 1.3: full fine-tuning ceiling candidates
+LORA_ALL_LRS = (3e-4, 1e-4)     # step 1.3: rank-32 LoRA on all modules, ceiling candidates
 RANDOM_SEEDS = (1, 2)           # step 1.3: placement seeds of random A and random B
 MAX_RANDOM_ACC = 90.0           # step 1.3: mean of A and B at most 90%
 MIN_GAP = 3.0                   # step 1.3 / 1.5: ceiling at least 3 points better
@@ -252,6 +254,7 @@ FALLBACK_CELLS = {'addsub/add/1-300': [c for c in CANDIDATES if c.startswith('ad
 RUN_LLAMA = True                # step 1.5
 LLAMA_RANK = 32                 # step 1.5: rank-32 random placement at Llama-2's medium budget
 LLAMA_CEIL_RANK = 64            # step 1.5: rank-64 LoRA ceiling on all modules
+LLAMA_CEIL_LRS = (3e-4, 1e-4, 5e-5)   # step 1.5: its learning-rate candidates (D63; first = original rate)
 LLAMA_CHECKPOINTS = [128, 500, 2000]   # step 1.5: evaluate after this many training problems (and at the end)
 LLAMA_CALIB_START = 250         # step 1.5 -> 5.1: Notebook 5's starting calibration pool per cell (room check, D54)
 
@@ -377,8 +380,8 @@ wb_log('1.2', 'base_accuracy', tables={'base_accuracy': base.reset_index(names='
 
     md("""
 ## Step 1.3: Is there room for placement to matter on Pythia?
-Trains four models on **screen-train** (categories that passed step 1.2) and scores them on **screen-eval**: random placements A and B at the medium budget (lr 4e-4), full fine-tuning (lr 5e-6) and rank-32 LoRA on all modules (lr 3e-4); the ceiling is the better of the last two per category.
-**Rule:** keep a category if the mean of A and B is **at most 90%** and the ceiling beats it by **at least 3 points**. A − B is recorded as a first rough look at whether placement matters.
+Trains on **screen-train** (categories that passed step 1.2) and scores on **screen-eval**: random placements A and B at the medium and the small budget (lr 4e-4), full fine-tuning (lr 5e-6 and 2e-5) and rank-32 LoRA on all modules (lr 3e-4 and 1e-4). For full fine-tuning and for LoRA-all, the one learning rate with the best overall accuracy is used (D63); the ceiling is the better of the two per category.
+**Rule:** keep a category if, at the medium **or** the small budget, the mean of A and B is **at most 90%** and the ceiling beats it by **at least 3 points**. A − B is recorded at both budgets as a first rough look at whether placement matters; it is not used to decide.
 """),
     code(r'''
 sd13 = step_dir('1.3', 'room')
@@ -390,41 +393,63 @@ if pass12:
     st[st['category'].isin(pass12)].to_csv(tr13, index=False)
     se[se['category'].isin(pass12)].drop(columns='correct').to_csv(ev13, index=False)
     runs13 = {}
-    for name, ps in zip(['random_A', 'random_B'], RANDOM_SEEDS):
-        sel = budget.fill_budget(budget.random_ranking(MODEL, 'module', ps), BUDGETS['medium'], MODEL, rank=RANK)
-        runs13[name] = train.run(run_cfg('1.3_room', name, sel.placement, RANDOM_LR, 'medium', tr13, ev13, 'screen_eval'), RUNS_CSV, ckpt13)
-    runs13['full_ft'] = train.run(run_cfg('1.3_room', 'full_ft', None, FULL_FT_LR, None, tr13, ev13, 'screen_eval'), RUNS_CSV, ckpt13)
-    all32 = {m.name: RANK for m in models.adapter_modules(MODEL)}
-    runs13['lora_r32_all'] = train.run(run_cfg('1.3_room', 'lora_r32_all', all32, LORA_ALL_LR, None, tr13, ev13, 'screen_eval'), RUNS_CSV, ckpt13)
+    for bname, sfx in (('medium', ''), ('small', '_small')):   # the small budget is a second chance for room (D63)
+        for name, ps in zip(['random_A', 'random_B'], RANDOM_SEEDS):
+            sel = budget.fill_budget(budget.random_ranking(MODEL, 'module', ps), BUDGETS[bname], MODEL, rank=RANK)
+            runs13[name + sfx] = train.run(run_cfg('1.3_room', name, sel.placement, RANDOM_LR, bname, tr13, ev13, 'screen_eval'), RUNS_CSV, ckpt13)
     for name, r in runs13.items():
         room[name] = [float(r[f'acc_{c}']) for c in pass12]
+    all32 = {m.name: RANK for m in models.adapter_modules(MODEL)}
+    ceil_rows, ceil_lr = [], {}
+    for method, placement, lrs in (('full_ft', None, FULL_FT_LRS), ('lora_r32_all', all32, LORA_ALL_LRS)):
+        cand = {}
+        for lr in lrs:   # the first rate keeps the original run name, so its cached run is reused (D63)
+            run_name = method if lr == lrs[0] else f'{method}_lr{lr:g}'
+            cand[lr] = train.run(run_cfg('1.3_room', run_name, placement, lr, None, tr13, ev13, 'screen_eval'), RUNS_CSV, ckpt13)
+            ceil_rows.append({'method': method, 'lr': lr, 'run': run_name, 'acc': float(cand[lr]['acc'])})
+        # one rate per method, by overall accuracy (a per-category max over rates would inflate the ceiling by noise)
+        ceil_lr[method] = max(lrs, key=lambda lr: float(cand[lr]['acc']))
+        room[method] = [float(cand[ceil_lr[method]][f'acc_{c}']) for c in pass12]
+    ceil_tab = pd.DataFrame(ceil_rows)
+    ceil_tab['chosen'] = [ceil_lr[m] == lr for m, lr in zip(ceil_tab['method'], ceil_tab['lr'])]
+    ceil_tab.to_csv(f'{sd13}/ceiling_lrs.csv', index=False)
+    display(ceil_tab)
+    print('ceiling learning rates (best overall screen-eval accuracy):', ceil_lr)
     room['base'] = base.loc[pass12, 'base_acc']
-    room['mean_AB'] = (room['random_A'] + room['random_B']) / 2
-    room['A_minus_B'] = room['random_A'] - room['random_B']   # recorded, not used to decide
     room['ceiling'] = room[['full_ft', 'lora_r32_all']].max(axis=1)
-    room['gap'] = room['ceiling'] - room['mean_AB']
-    room['pass_1.3'] = (room['mean_AB'] <= MAX_RANDOM_ACC) & (room['gap'] >= MIN_GAP)
+    ok = {}
+    for sfx in ('', '_small'):
+        room['mean_AB' + sfx] = (room['random_A' + sfx] + room['random_B' + sfx]) / 2
+        room['A_minus_B' + sfx] = room['random_A' + sfx] - room['random_B' + sfx]   # recorded, not used to decide
+        room['gap' + sfx] = room['ceiling'] - room['mean_AB' + sfx]
+        ok[sfx] = (room['mean_AB' + sfx] <= MAX_RANDOM_ACC) & (room['gap' + sfx] >= MIN_GAP)
+    room['room_budget'] = np.select([ok[''] & ok['_small'], ok[''], ok['_small']], ['both', 'medium', 'small'], '')
+    room['pass_1.3'] = ok[''] | ok['_small']
+    room['rank_gap'] = np.fmax(room['gap'].where(ok['']), room['gap_small'].where(ok['_small']))   # step 1.4 ranking
     room.to_csv(f'{sd13}/room.csv')
     display(room.round(1))
     for c in pass12:
-        borderline(f'{c} gap', room.loc[c, 'gap'], MIN_GAP, 1.0)
-        borderline(f'{c} mean A/B', room.loc[c, 'mean_AB'], MAX_RANDOM_ACC, 2.0)
-    fig, ax = plt.subplots(figsize=(max(8, 0.7 * len(pass12)), 4))
-    cols = ['base', 'random_A', 'random_B', 'full_ft', 'lora_r32_all']
+        for sfx, b in (('', 'medium'), ('_small', 'small')):
+            borderline(f'{c} gap ({b})', room.loc[c, 'gap' + sfx], MIN_GAP, 1.0)
+            borderline(f'{c} mean A/B ({b})', room.loc[c, 'mean_AB' + sfx], MAX_RANDOM_ACC, 2.0)
+    fig, ax = plt.subplots(figsize=(max(10, 0.9 * len(pass12)), 4))
+    cols = ['base', 'random_A', 'random_B', 'random_A_small', 'random_B_small', 'full_ft', 'lora_r32_all']
+    labels = cols[:5] + [f'full_ft (lr {ceil_lr["full_ft"]:g})', f'lora_r32_all (lr {ceil_lr["lora_r32_all"]:g})']
     w = 0.8 / len(cols)
-    for i, col in enumerate(cols):
-        ax.bar(np.arange(len(pass12)) + i * w, room[col], w, label=col)
+    for i, (col, lab) in enumerate(zip(cols, labels)):
+        ax.bar(np.arange(len(pass12)) + i * w, room[col], w, label=lab)
     ax.set_xticks(np.arange(len(pass12)) + 0.4 - w / 2, pass12, rotation=60, ha='right', fontsize=7)
     ax.set_ylabel('screen-eval accuracy (%)'); ax.legend(fontsize=7); ax.set_title('Room for placement to matter')
     f13 = save_fig(fig, f'{sd13}/room_bars.png')
-    wb_log('1.3', 'room', tables={'room': room.reset_index(names='category')}, figures=[f13])
+    wb_log('1.3', 'room', tables={'room': room.reset_index(names='category'), 'ceiling_lrs': ceil_tab}, figures=[f13],
+           summary={f'{m}_lr': lr for m, lr in ceil_lr.items()})
 pass13 = [c for c in pass12 if room.loc[c, 'pass_1.3']] if pass12 else []
 print(f'{len(pass13)}/{len(pass12)} pass step 1.3:', pass13)
 '''),
 
     md("""
 ## Step 1.4: Choose the Pythia categories and build the dataset
-Keeps the categories that passed both checks; if more than 8, the 8 with the largest gap to the ceiling, covering as many task types as possible.
+Keeps the categories that passed both checks; if more than 8, the 8 with the largest gap to the ceiling (the larger gap among the budgets that passed), covering as many task types as possible.
 Re-checks each kept category's distinct problems against its calibration need (merge with a kept sibling or drop, as in step 1.1). **If fewer than 2 pass:** fall back to simple Add/Sub up to 300.
 Then builds **calibration** (a starting pool that Notebook 2 tops up), **train** 4,500, **validation** 1,000 and **test** 2,000, equal per category, with no screen problem.
 """),
@@ -440,7 +465,7 @@ def pick(cands, gap, k):
                       or next(c for c in order if c not in chosen))
     return chosen
 
-kept = pick(pass13, room['gap'].to_dict(), MAX_CATEGORIES) if pass13 else []
+kept = pick(pass13, room['rank_gap'].to_dict(), MAX_CATEGORIES) if pass13 else []
 screen_used = pd.concat([se, st]).groupby('category').size().to_dict()
 need_cal = {c: min(CALIB_CAP_PER_CAT, base.loc[c, 'calib_need']) for c in kept}
 
@@ -476,11 +501,16 @@ display(pd.DataFrame(per_cell))
 
 screen_results = {c: {'base_acc': fin(base.loc[c, 'base_acc']),
                       'calib_need': fin(base.loc[c, 'calib_need']),
-                      **({k: float(room.loc[c, k]) for k in ['random_A', 'random_B', 'full_ft', 'lora_r32_all', 'mean_AB', 'A_minus_B', 'ceiling', 'gap']} if c in room.index else {}),
+                      **({k: float(room.loc[c, k]) for k in ['random_A', 'random_B', 'random_A_small', 'random_B_small', 'full_ft',
+                                                             'lora_r32_all', 'mean_AB', 'A_minus_B', 'mean_AB_small', 'A_minus_B_small',
+                                                             'ceiling', 'gap', 'gap_small']} if c in room.index else {}),
+                      **({'room_budget': room.loc[c, 'room_budget'], 'full_ft_lr': ceil_lr['full_ft'],
+                          'lora_r32_all_lr': ceil_lr['lora_r32_all']} if c in room.index else {}),
                       'pass_1.2': bool(c in pass12), 'pass_1.3': bool(c in pass13), 'kept': bool(c in cells)}
                   for c in cells11}
 pd.DataFrame(screen_results).T.to_csv(f'{sd14}/screen_results.csv')
-D.decide('screen_results', screen_results, f'steps 1.2-1.3 on screen-eval ({MODEL}); {len(pass12)} pass 1.2, {len(pass13)} pass 1.3', NB)
+D.decide('screen_results', screen_results, f'steps 1.2-1.3 on screen-eval ({MODEL}); {len(pass12)} pass 1.2, {len(pass13)} pass 1.3 '
+         f'(room at the medium or small budget; ceiling lrs {ceil_lr if pass12 else None}, best overall screen-eval accuracy, D63)', NB)
 D.decide('cells', cells, f"step 1.4: kept {list(cells)}; merges/drops: {'; '.join(merge_log + log14) or 'none'}"
          + ('; FALLBACK (fewer than 2 categories passed)' if fallback else ''), NB)
 D.decide('split_sizes', {'data_dir': rel(DATA_DIR), 'screen_eval_per_cat': SCREEN_EVAL_PER_CAT, 'screen_train': SCREEN_TRAIN_TOTAL,
@@ -493,8 +523,8 @@ wb_log('1.4', 'dataset', tables={'split_sizes': pd.DataFrame(per_cell).reset_ind
 
     md("""
 ## Step 1.5: The same checks on Llama-2
-Finds out now whether stage 2 can use Llama-2 arithmetic. Base Llama-2 accuracy per category on **screen-eval**; on categories with ≥ 5%, one random placement at Llama-2's medium budget (rank 32, lr 4e-4) and a rank-64 LoRA ceiling on all modules (lr 3e-4), trained on **screen-train** with checkpoints after 128, 500 and 2,000 problems; each run is timed.
-**Rule:** the first option that gives a gap (random ≤ 90% and ceiling ≥ 3 points better) is used for stage 2: (1) harder categories at full training size; (2) the small budget (one extra random run; the ceiling has no budget, so option 1's is reused); (3) less training data, read off the checkpoints per category (only a checkpoint within the first epoch, n ≤ the eligible screen-train size) and confirmed with one real pair of runs at that size (only categories with the gap at both are kept). None → stage 2 skips to RAFT data. Gap cells are then checked for room for Notebook 5 (merged with a sibling or dropped, as in step 1.4), and Notebook 5 trains at the per-cell size the gap was found at. Skipped in SMOKE.
+Finds out now whether stage 2 can use Llama-2 arithmetic. Base Llama-2 accuracy per category on **screen-eval**; on categories with ≥ 5%, one random placement at Llama-2's medium budget (rank 32, lr 4e-4) and a rank-64 LoRA ceiling on all modules (lr 3e-4, 1e-4 and 5e-5; the rate with the best overall accuracy is used, D63), trained on **screen-train** with checkpoints after 128, 500 and 2,000 problems; each run is timed.
+**Rule:** the first option that gives a gap (random ≤ 90% and ceiling ≥ 3 points better) is used for stage 2: (1) harder categories at full training size; (2) the small budget (one extra random run; the ceiling has no budget, so option 1's is reused); (3) less training data, read off the checkpoints per category (at each checkpoint the ceiling uses the rate with the best overall accuracy at that checkpoint; only a checkpoint within the first epoch, n ≤ the eligible screen-train size) and confirmed with one real pair of runs at that size, the ceiling at that checkpoint's rate (only categories with the gap at both are kept). None → stage 2 skips to RAFT data. Gap cells are then checked for room for Notebook 5 (merged with a sibling or dropped, as in step 1.4), and Notebook 5 trains at the per-cell size the gap was found at. Skipped in SMOKE.
 """),
     code(r'''
 sd15 = step_dir('1.5', 'llama')
@@ -532,8 +562,9 @@ else:
         return train.run(run_cfg('1.5_llama', 'random_A', sel.placement, RANDOM_LR, budget_name, train_csv, lev, 'screen_eval',
                                  model_id=LLAMA, checkpoints_at=checkpoints), RUNS_CSV, ck15)
 
-    def llama_ceiling(train_csv, checkpoints=None):
-        return train.run(run_cfg('1.5_llama', 'lora_r64_all', ceil64, LORA_ALL_LR, None, train_csv, lev, 'screen_eval',
+    def llama_ceiling(lr, train_csv, checkpoints=None):   # the first rate keeps the original run name (cached run reused, D63)
+        run_name = 'lora_r64_all' if lr == LLAMA_CEIL_LRS[0] else f'lora_r64_all_lr{lr:g}'
+        return train.run(run_cfg('1.5_llama', run_name, ceil64, lr, None, train_csv, lev, 'screen_eval',
                                  model_id=LLAMA, checkpoints_at=checkpoints), RUNS_CSV, ck15)
 
     def cell_gaps(r, c):
@@ -545,24 +576,34 @@ else:
     llama_rows, branch, lcells, knob = [], 'raft_only', [], None
     n_elig = int(st['category'].isin(elig).sum())   # eligible screen-train problems: what options 1-2 train on
     if elig:
-        r, c = llama_random('medium', ltr, LLAMA_CHECKPOINTS), llama_ceiling(ltr, LLAMA_CHECKPOINTS)   # option 1: full size
-        llama_rows += [r, c]
+        r = llama_random('medium', ltr, LLAMA_CHECKPOINTS)   # option 1: full size
+        cands = {lr: llama_ceiling(lr, ltr, LLAMA_CHECKPOINTS) for lr in LLAMA_CEIL_LRS}   # ceiling candidates (D63)
+        llama_rows += [r, *cands.values()]
+        cand_ck = {lr: json.loads(x['checkpoint_acc']) for lr, x in cands.items()}   # {"<n>": {"acc": .., "acc_<cat>": ..}}
+        lceil_tab = pd.DataFrame([{'lr': lr, 'final': float(x['acc']), **{f'n{k}': v['acc'] for k, v in cand_ck[lr].items()}}
+                                 for lr, x in cands.items()])   # overall ceiling accuracy per rate, at the end and per checkpoint
+        lceil_tab.to_csv(f'{sd15}/ceiling_lrs.csv', index=False); display(lceil_tab.set_index('lr').round(1))
+        lceil_lr = max(LLAMA_CEIL_LRS, key=lambda lr: float(cands[lr]['acc']))   # options 1-2: best overall final accuracy
+        c = cands[lceil_lr]
+        print('ceiling lr (options 1-2):', lceil_lr)
         t1 = cell_gaps(r, c); t1.to_csv(f'{sd15}/option1_medium.csv'); display(t1.round(1))
         if t1['pass'].any():
-            branch, lcells, knob = 'arith', list(t1.index[t1['pass']]), {'setting': 'full_size', 'budget': 'medium', 'train_size': n_elig}
+            branch, lcells, knob = 'arith', list(t1.index[t1['pass']]), {'setting': 'full_size', 'budget': 'medium', 'train_size': n_elig, 'ceiling_lr': lceil_lr}
         else:                                                         # option 2: small budget (the ceiling has no budget: reuse c)
             r2 = llama_random('small', ltr)
             llama_rows += [r2]
             t2 = cell_gaps(r2, c); t2.to_csv(f'{sd15}/option2_small.csv'); display(t2.round(1))
             if t2['pass'].any():
-                branch, lcells, knob = 'arith', list(t2.index[t2['pass']]), {'setting': 'small_budget', 'budget': 'small', 'train_size': n_elig}
+                branch, lcells, knob = 'arith', list(t2.index[t2['pass']]), {'setting': 'small_budget', 'budget': 'small', 'train_size': n_elig, 'ceiling_lr': lceil_lr}
             else:                                                     # option 3: less data, from checkpoints
-                rc, cc = json.loads(r['checkpoint_acc']), json.loads(c['checkpoint_acc'])   # {"<n>": {"acc": .., "acc_<cat>": ..}}
-                ck = pd.DataFrame([{'n': int(k), 'category': x, 'random': rc[k][f'acc_{x}'], 'ceiling': cc[k][f'acc_{x}']}
+                rc = json.loads(r['checkpoint_acc'])
+                ck_lr = {k: max(LLAMA_CEIL_LRS, key=lambda lr: cand_ck[lr][k]['acc']) for k in rc}   # best ceiling rate at each n
+                ck = pd.DataFrame([{'n': int(k), 'category': x, 'ceiling_lr': ck_lr[k], 'random': rc[k][f'acc_{x}'],
+                                    'ceiling': cand_ck[ck_lr[k]][k][f'acc_{x}']}
                                    for k in rc for x in elig]).sort_values(['n', 'category'])
                 ck['gap'] = ck['ceiling'] - ck['random']
                 ck['pass'] = (ck['random'] <= MAX_RANDOM_ACC) & (ck['gap'] >= MIN_GAP)   # gap rule per category
-                ck.to_csv(f'{sd15}/option3_checkpoints.csv', index=False); display(ck.round(1))
+                ck.to_csv(f'{sd15}/option3_checkpoints.csv', index=False); display(ck.round({'random': 1, 'ceiling': 1, 'gap': 1}))
                 # a checkpoint counts examples seen over all epochs: only one within the first epoch (n <= n_elig)
                 # means n distinct problems and can be confirmed on an n-problem subset (D55)
                 ok = sorted(k for k in set(ck.loc[ck['pass'], 'n']) if k <= n_elig)
@@ -571,13 +612,14 @@ else:
                     ck_cells = list(ck[(ck['n'] == n) & ck['pass']]['category'])
                     sub = st[st['category'].isin(elig)].sample(n=n, random_state=SEED)
                     lsub = f'{sd15}/screen_train_{tag}_n{n}.csv'; sub.to_csv(lsub, index=False)
-                    r3, c3 = llama_random('medium', lsub), llama_ceiling(lsub)
+                    r3, c3 = llama_random('medium', lsub), llama_ceiling(ck_lr[str(n)], lsub)   # the rate chosen at checkpoint n
                     llama_rows += [r3, c3]
                     t3 = cell_gaps(r3, c3); t3.to_csv(f'{sd15}/option3_confirm_n{n}.csv'); display(t3.round(1))
                     confirmed = [x for x in ck_cells if t3.loc[x, 'pass']]   # gap at the checkpoint and in the real pair
-                    print(f'{n} problems: gap at the checkpoint for {ck_cells}; confirmed for {confirmed}')
+                    print(f'{n} problems (ceiling lr {ck_lr[str(n)]:g}): gap at the checkpoint for {ck_cells}; confirmed for {confirmed}')
                     if confirmed:
-                        branch, lcells, knob = 'arith', confirmed, {'setting': 'less_data', 'budget': 'medium', 'train_size': int(n)}
+                        branch, lcells, knob = 'arith', confirmed, {'setting': 'less_data', 'budget': 'medium', 'train_size': int(n),
+                                                                    'ceiling_lr': ck_lr[str(n)]}
     lcell_map, log15 = {}, []
     if lcells:   # Notebook 5 trains at the per-cell size the gap was found at (D53) and needs room for it (D54)
         import random
@@ -605,17 +647,17 @@ else:
             knob['train'] = {c: int(round(per_cell * n_from(c, lcell_map))) for c in lcell_map}   # NB5's train sizes
         else:
             branch, knob = 'raft_only', None
-    full_rows = [r, c] if elig else []   # option 1's random placement and ceiling, trained on n_elig problems
+    full_rows = [r, c] if elig else []   # option 1's random placement and chosen ceiling, trained on n_elig problems
     minutes = float(np.mean([float(x['minutes']) for x in full_rows])) if full_rows else None
     if minutes and knob:   # rough projection to Notebook 5's training size (training time ~ problems trained on)
         minutes *= sum(knob['train'].values()) / n_elig
     print('branch:', branch, '| cells:', list(lcell_map), '| knob:', knob, '| minutes per NB5 run (projected):', minutes)
     D.decide('llama_branch', branch, f'step 1.5: {"a setting with a gap was found" if branch == "arith" else "no setting gave a gap; stage 2 uses RAFT data (Path B)"}', NB)
     D.decide('llama_cells', lcell_map, f'step 1.5 ({{cell: members}}, step 1.1 cell map): Llama-2 base accuracy ≥ {MIN_BASE_ACC}% on {elig}; gap rule random ≤ {MAX_RANDOM_ACC}, ceiling ≥ +{MIN_GAP}; gap cells {lcells}; room check for Notebook 5: {"; ".join(log15) or "no merges"}', NB)
-    D.decide('llama_knob', knob, 'step 1.5: first option with a gap (full size → small budget → less data); "train" = Notebook 5 train problems per cell, at the per-cell size the gap was found at (D53)', NB)
+    D.decide('llama_knob', knob, 'step 1.5: first option with a gap (full size → small budget → less data); "train" = Notebook 5 train problems per cell, at the per-cell size the gap was found at (D53); "ceiling_lr" = the rank-64 ceiling rate used (D63)', NB)
     D.decide('llama_run_minutes', minutes, f'step 1.5: mean minutes of the {len(full_rows)} option-1 Llama-2 runs (random placement and ceiling, {n_elig if elig else 0} problems), scaled to Notebook 5\'s train size', NB)
-    wb_log('1.5', 'llama', tables={'llama_base': lbase.reset_index(name='acc')},
-           summary={'branch': branch, 'minutes_per_run': minutes or 0})
+    wb_log('1.5', 'llama', tables={'llama_base': lbase.reset_index(name='acc'), **({'ceiling_lrs': lceil_tab} if elig else {})},
+           summary={'branch': branch, 'minutes_per_run': minutes or 0, 'ceiling_lr': (knob or {}).get('ceiling_lr', 0)})
 '''),
 ] + final_cells("[f'{OUT}/step1.1_categories/distinct_counts.csv', f'{OUT}/step1.2_base_accuracy/base_accuracy.csv', f'{OUT}/step1.3_room/room.csv', f'{OUT}/step1.4_dataset/screen_results.csv']")
 

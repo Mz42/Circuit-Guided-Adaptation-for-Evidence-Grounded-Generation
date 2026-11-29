@@ -1,0 +1,5 @@
+method,lr,run,acc,chosen
+full_ft,5e-06,full_ft,70.65333333333334,True
+full_ft,2e-05,full_ft_lr2e-05,55.17333333333333,False
+lora_r32_all,0.0003,lora_r32_all,69.90666666666667,False
+lora_r32_all,0.0001,lora_r32_all_lr0.0001,71.05333333333334,True

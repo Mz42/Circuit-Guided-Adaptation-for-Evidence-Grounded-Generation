@@ -245,17 +245,17 @@ Yes: I write this code. **Rule: wherever the CircuitLoRA authors (repo `Xu0615/F
 ### Step 1.3: Is there room for placement to matter on Pythia?
 - **What we test:** requirement 2 (room to improve) for each category that passed step 1.2, **in the setup our experiments actually use**: the whole budget on a few chosen modules.
 - **Data:** train on screen-train (categories that passed step 1.2); score on screen-eval.
-- **What we do:** train four models on a mix of those categories:
-  - **random placement A** and **random placement B:** the medium budget (≈ 2.1M parameters) on randomly chosen modules, adapters nowhere else (learning rate 4e-4, CircuitLoRA's rate for chosen locations);
-  - two **ceiling** candidates: **full fine-tuning** at learning rate 5e-6 (CircuitLoRA's paper uses 4e-6 to 8e-6; LoRA-sized rates would wreck it), and **rank-32 LoRA on all modules** (learning rate 3e-4). In CircuitLoRA's own results, full fine-tuning sometimes scores below LoRA, so the ceiling is **whichever of the two scores higher** on each category.
+- **What we do:** train these models on a mix of those categories:
+  - **random placement A** and **random placement B:** the medium budget (≈ 2.1M parameters) on randomly chosen modules, adapters nowhere else (learning rate 4e-4, CircuitLoRA's rate for chosen locations); the same two at the **small budget** too (D63);
+  - two **ceiling** candidates, each at two learning rates (D63): **full fine-tuning** at 5e-6 and 2e-5 (CircuitLoRA's paper uses 4e-6 to 8e-6; LoRA-sized rates would wreck it), and **rank-32 LoRA on all modules** at 3e-4 and 1e-4. For each, the one rate with the best **overall** screen-eval accuracy is used (not the best rate per category, which would inflate the ceiling by noise). In CircuitLoRA's own results, full fine-tuning sometimes scores below LoRA, so the ceiling is **whichever of the two scores higher** on each category.
   
-  Score all four per category.
-- **How we decide:** keep a category if the average of A and B is **at most 90%** and the ceiling beats that average by **at least 3 points**. That means better-placed or extra capacity can still help.
-- **Also recorded (not used to decide):** the difference between A and B per category, a first rough look at whether placement matters. Notebook 3's pilot makes the real decision.
-- **Output:** per-category bars: base / random A / random B / full fine-tuning / rank-32 LoRA.
+  Score all of them per category.
+- **How we decide:** keep a category if, at the medium **or** the small budget, the average of A and B is **at most 90%** and the ceiling beats that average by **at least 3 points**. That means better-placed or extra capacity can still help. The budget(s) that showed room are recorded.
+- **Also recorded (not used to decide):** the difference between A and B per category at both budgets, a first rough look at whether placement matters. Notebook 3's pilot makes the real decision.
+- **Output:** per-category bars: base / random A and B at both budgets / full fine-tuning / rank-32 LoRA (at the chosen rates), and a table of each ceiling candidate's overall accuracy.
 
 ### Step 1.4: Choose the Pythia categories and build the dataset
-- **What we do:** keep the categories that passed both checks. If there are more than 8, keep the 8 with the largest gap to the ceiling, covering as many task types as possible.
+- **What we do:** keep the categories that passed both checks. If there are more than 8, keep the 8 with the largest gap to the ceiling (the larger gap among the budgets that passed), covering as many task types as possible.
 - **Enough distinct problems:** re-check the count from step 1.1 against each kept category's calibration need from step 1.2. If one is short, merge or drop it as in step 1.1.
 - **If fewer than 2 categories pass:** fall back to simple Add/Sub up to 300, which we know from the replication meets both requirements.
 - **Then build the data sets:** **calibration** (a starting pool that Notebook 2 tops up), **train** 4,500, **validation** 1,000 and **test** 2,000 in total, each with an equal share per category. None of these contains a screen problem.
@@ -267,16 +267,18 @@ Yes: I write this code. **Rule: wherever the CircuitLoRA authors (repo `Xu0615/F
 - **What we do:**
   - **Data:** Llama-2 uses the same screen-eval and screen-train problems as Pythia.
   - **Base accuracy:** base Llama-2 accuracy per category, as in step 1.2.
-  - **Training runs:** on categories with ≥ 5% base accuracy, train **one random placement** at Llama-2's medium budget (≈ 5.0M parameters, rank 32; one instead of two, because Llama-2 runs are slower) and a **rank-64 LoRA ceiling on all modules** (full fine-tuning a 7B model is too expensive for a screen). **Save checkpoints after 128, 500 and 2,000 training problems and at the end.** One pair of runs then gives a rough read of the gap at four training-set sizes. It is only a proxy, because a checkpoint is part-way through one schedule, not a full run on that many problems.
+  - **Training runs:** on categories with ≥ 5% base accuracy, train **one random placement** at Llama-2's medium budget (≈ 5.0M parameters, rank 32; one instead of two, because Llama-2 runs are slower) and a **rank-64 LoRA ceiling on all modules** (full fine-tuning a 7B model is too expensive for a screen) at three learning rates, 3e-4, 1e-4 and 5e-5 (D63). **Save checkpoints after 128, 500 and 2,000 training problems and at the end.** These runs then give a rough read of the gap at four training-set sizes. It is only a proxy, because a checkpoint is part-way through one schedule, not a full run on that many problems.
   - **Timing:** time each run.
+- **Ceiling rate:** options 1 and 2 use the rate with the best overall final accuracy; option 3 uses, at each checkpoint, the rate with the best overall accuracy at that checkpoint, and its confirmation run uses that rate (D63).
 - **How we decide:** the first of these that produces a gap (random placement ≤ 90% and the ceiling ≥ 3 points better) is used for stage 2:
   1. **harder categories** at full training size;
-  2. the **small budget** (1 layer's worth, ≈ 2.5M parameters; one extra pair of runs);
+  2. the **small budget** (1 layer's worth, ≈ 2.5M parameters; one extra random run, the ceiling is reused);
   3. **less training data:** read off the checkpoints, then confirmed with one real run at that size before Notebook 5 relies on it. This is last because it departs from CircuitLoRA's setup. RAFT does train on only 128 examples, though. A checkpoint counts examples seen, so only one within the first epoch (no more than the eligible screen-train problems) counts as "n training problems" (D55).
 - **Then check room for Notebook 5:** the categories with a gap must each have enough distinct problems (with an equal-length twin under Llama-2's tokenizer) for Notebook 5's sets; a short one is merged with a sibling or dropped, as in step 1.4 (D54). If none is left, stage 2 skips to RAFT data.
 - **Recorded:**
   - whether stage 2 uses Llama-2 arithmetic, or skips straight to RAFT data;
   - which categories and setting, and Notebook 5's training problems per category: the per-category size at which the gap was found (D53);
+  - the ceiling's overall accuracy per learning rate (at the end and at each checkpoint), and the rate used;
   - minutes per Llama-2 run, scaled to Notebook 5's training size, which sets how many runs Notebook 5 can afford.
 
 ---
@@ -541,7 +543,7 @@ All estimates are A100-hours. Notebooks apply their own decision rules and stop 
 - After the outside review: Sequence and LCM merged into one category each (24 candidates); CircuitLoRA always uses its own recipe and unit (whole layers); rank 32 and budgets in layers' worth on both models; Llama-2 stores per-problem scores for circuit edges only; the step 1.3 ceiling is the better of full fine-tuning and rank-32 LoRA; 6 seeds for seed noise in step 3.2; plus the smaller fixes listed in `DESIGN_LOG.md` (D52).
 
 **Still open (team, later):**
-- **Llama-2 with only 1–2 gap categories (Ethan, after Notebook 1).** NB5's validation (1,000) and test (2,000) totals then fall on 1–2 categories, so the step 1.5 room check may drop them and send stage 2 to Path B. Notebook 1 prints a "REVIEW BEFORE NOTEBOOK 5" banner in that case; decide then (keep Path B, smaller per-category validation/test, or another plan) before running Notebook 5.
+- ~~**Llama-2 with only 1–2 gap categories.**~~ **Settled 2026-11-29 (D64):** NB1 found no Llama-2 gap after the D63 retune; stage 2 is Path B (RAFT only).
 - RAFT module space: all 7 module types, or `q_proj`/`v_proj` only.
 - The RAFT calibration file: a handoff note plus the data file(s), format agreed with your collaborator when Notebook 6 is close.
 - Interface with the update collaborator: which outputs (module sets, scores) and in what format; whether the update method plugs into `lora.py`/`train.py` or runs in its own code.

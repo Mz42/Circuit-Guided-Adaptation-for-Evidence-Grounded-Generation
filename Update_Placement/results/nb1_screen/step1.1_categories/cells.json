@@ -1,0 +1,68 @@
+{
+ "addsub/add/carry/1-100": [
+  "addsub/add/carry/1-100"
+ ],
+ "addsub/add/carry/101-300": [
+  "addsub/add/carry/101-300"
+ ],
+ "addsub/add/carry/301-500": [
+  "addsub/add/carry/301-500"
+ ],
+ "addsub/add/nocarry/1-100+101-300": [
+  "addsub/add/nocarry/1-100",
+  "addsub/add/nocarry/101-300"
+ ],
+ "addsub/add/nocarry/301-500": [
+  "addsub/add/nocarry/301-500"
+ ],
+ "addsub/sub/borrow/1-100": [
+  "addsub/sub/borrow/1-100"
+ ],
+ "addsub/sub/borrow/101-300": [
+  "addsub/sub/borrow/101-300"
+ ],
+ "addsub/sub/borrow/301-500": [
+  "addsub/sub/borrow/301-500"
+ ],
+ "addsub/sub/noborrow/1-100": [
+  "addsub/sub/noborrow/1-100"
+ ],
+ "addsub/sub/noborrow/101-300": [
+  "addsub/sub/noborrow/101-300"
+ ],
+ "addsub/sub/noborrow/301-500": [
+  "addsub/sub/noborrow/301-500"
+ ],
+ "muldiv/mul/lt100+ge100": [
+  "muldiv/mul/lt100",
+  "muldiv/mul/ge100"
+ ],
+ "muldiv/div/lt100+ge100": [
+  "muldiv/div/lt100",
+  "muldiv/div/ge100"
+ ],
+ "sequence": [
+  "sequence"
+ ],
+ "lcm": [
+  "lcm"
+ ],
+ "function/slope1-10": [
+  "function/slope1-10"
+ ],
+ "function/slope11-20": [
+  "function/slope11-20"
+ ],
+ "compositional/add-mul": [
+  "compositional/add-mul"
+ ],
+ "compositional/add-div": [
+  "compositional/add-div"
+ ],
+ "compositional/sub-mul": [
+  "compositional/sub-mul"
+ ],
+ "compositional/sub-div": [
+  "compositional/sub-div"
+ ]
+}

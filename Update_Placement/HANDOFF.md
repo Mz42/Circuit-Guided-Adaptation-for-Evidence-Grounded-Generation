@@ -1,5 +1,7 @@
 # Handoff: ContrastLoRA (update placement) — from planning to execution
 
+> **Newer: `HANDOFF_NB1_DONE.md` (2026-11-29)** — NB1 finished, D61–D64, pitfalls, and what to check before NB2. Start there.
+
 Written 2026-11-28 and **updated against the final submitted midway report (5 pages, Nov 28)**. Read this first in a new session. It summarizes what the report commits to, what was decided, what is still open, and a notebook pipeline where each notebook's output drives the next.
 
 ## 0. Where things are
