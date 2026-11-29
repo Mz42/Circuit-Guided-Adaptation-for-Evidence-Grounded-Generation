@@ -15,3 +15,8 @@ trainer_checkpoints/
 hf_cache/
 wandb/
 .env
+*.pyc
+.DS_Store
+
+# ContrastLoRA local smoke runs and results pulled from Drive
+Update_Placement/_local_run/

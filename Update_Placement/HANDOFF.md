@@ -55,11 +55,16 @@ PubMedQA/Gorilla scope (out); success criterion (close the LoRA–full-SFT gap; 
 - [ ] **How much of the arithmetic validation fits before Dec 4** (see §3, critical path).
 - [ ] **RAFT module space:** standard LoRA uses only q and v. Should ContrastLoRA on RAFT choose among all 7 module types (224 modules) or only q and v (64)? Matching the parameter budget (4.19M) is fair either way. All 7 gives placement more freedom.
 
+- [ ] **Llama-2 with only 1–2 gap categories (Ethan, after NB1).** See ROADMAP §11: NB1 prints "REVIEW BEFORE NOTEBOOK 5"; decide before running NB5, since the room check may have sent stage 2 to Path B.
+- [ ] **RAFT harness + PEFT 0.22 (for the RAFT collaborator).** `RAFT/raft_circuitlora_train_eval.py:209` passes `rank_pattern=... or None`, which crashes on single-rank manifests (all ours are single-rank). Fix: `or {}` (same for `alpha_pattern`). Their file, so not changed by us; NB5 step 5.8's own harness check already uses `or {}`.
+
 ### Where older documents are out of date
 - `experiment_plan_short.pdf`: mapping moved into development (D39); budgets and learning rates follow the matched-budget protocol (parameter-matched, LR tuned per budget), not D17/D24; the DoRA factorial is now optional; seeds are 3, not 5; the main evaluation is RAFT.
 - `DESIGN_LOG.md`: same caveats. Add D-entries for the report's commitments when the new session starts.
 
 ## 3. Notebook pipeline
+
+> **Superseded 2026-11-28 by `ROADMAP.md`** (3 stages, 6 notebooks, D40–D47). Kept for history.
 
 Each notebook: reads `decisions.json` and the artifacts it needs → asserts its prerequisites → runs → writes artifacts and its decision(s) back. A notebook never re-decides an earlier choice.
 
