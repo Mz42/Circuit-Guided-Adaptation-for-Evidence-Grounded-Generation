@@ -25,3 +25,4 @@ PDFs from arXiv, named `year_firstauthor_shorttitle_arxivid.pdf`. Each title was
 | 2023_Biderman_Pythia_… | Biderman et al., *Pythia*, ICML 2023 | Our model |
 | 2024_Zhang_RAFT_… | Zhang et al., *RAFT*, COLM 2024 | The target application |
 | 2025_Lindsey_BiologyOfALargeLanguageModel.html | Lindsey et al., *On the Biology of a Large Language Model*, Transformer Circuits Thread 2025 | Separate paths for the ones digit and the overall size of a sum (web page; no PDF exists) |
+| 2024_Zhang_TinyLlama_… | Zhang, Zeng, Wang & Lu, *TinyLlama*, arXiv 2024 | Small model with the Llama 2 architecture and tokenizer; bridge model (rung 3) |
