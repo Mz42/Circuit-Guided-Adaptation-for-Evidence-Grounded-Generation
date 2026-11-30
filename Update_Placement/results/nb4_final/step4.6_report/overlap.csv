@@ -1,0 +1,20 @@
+budget,a,b,jaccard
+small,contrast,attrsize,0.0
+small,contrast,circuitlora,1.0
+small,contrast,random,0.0
+small,attrsize,circuitlora,0.0
+small,attrsize,random,0.0
+small,circuitlora,random,0.0
+medium,contrast,attrsize,1.0
+medium,contrast,circuitlora,0.333
+medium,contrast,random,0.0
+medium,attrsize,circuitlora,0.333
+medium,attrsize,random,0.0
+medium,circuitlora,random,0.0
+large,contrast,attrsize,0.667
+large,contrast,circuitlora,0.111
+large,contrast,random,0.111
+large,attrsize,circuitlora,0.25
+large,attrsize,random,0.111
+large,circuitlora,random,0.25
+mixed (top-5 layers),contrast,circuitlora,0.111

@@ -1,0 +1,9 @@
+{
+ "acc": 23.0,
+ "acc_addsub/add/carry/1-100": 25.825825825825827,
+ "acc_addsub/add/nocarry/301-500": 5.389221556886228,
+ "acc_addsub/sub/borrow/101-300": 19.51951951951952,
+ "acc_addsub/sub/noborrow/301-500": 18.91891891891892,
+ "acc_function/slope1-10": 48.94894894894895,
+ "acc_function/slope11-20": 19.46107784431138
+}

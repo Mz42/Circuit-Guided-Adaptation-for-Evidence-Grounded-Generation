@@ -1,0 +1,20 @@
+setting,step,method,budget,acc_mean,acc_std,n_params,n_seeds,params_pct
+reference,4.5_reference,untuned,,23.0,0.0,0.0,1,0.0
+selected only,4.3_selected,attrsize,large,84.9,1.17,5242880.0,3,0.3706
+selected only,4.3_selected,attrsize,medium,84.42,0.68,2097152.0,3,0.1482
+selected only,4.3_selected,attrsize,small,74.85,0.74,1048576.0,3,0.0741
+selected only,4.3_selected,circuitlora,large,83.93,0.4,5242880.0,3,0.3706
+selected only,4.3_selected,circuitlora,medium,82.73,0.64,2097152.0,3,0.1482
+selected only,4.3_selected,circuitlora,small,79.75,0.96,1048576.0,3,0.0741
+selected only,4.3_selected,contrast,large,85.08,0.84,5242880.0,3,0.3706
+selected only,4.3_selected,contrast,medium,84.42,0.68,2097152.0,3,0.1482
+selected only,4.3_selected,contrast,small,79.75,0.96,1048576.0,3,0.0741
+selected only,4.3_selected,random,large,82.4,3.78,5242880.0,3,0.3706
+selected only,4.3_selected,random,medium,79.97,2.45,2097152.0,3,0.1482
+selected only,4.3_selected,random,small,71.33,12.52,1048576.0,3,0.0741
+mixed rank (32/8),4.4_mixed,circuitlora_mixed,mixed,85.28,0.28,10223616.0,3,0.7227
+mixed rank (32/8),4.4_mixed,contrast_mixed,mixed,83.95,0.57,10223616.0,3,0.7227
+mixed rank (32/8),4.4_mixed,random_mixed,mixed,82.45,2.13,10223616.0,3,0.7227
+reference,4.5_reference,full_ft,,82.62,0.85,1414647808.0,3,100.0
+reference,4.5_reference,lora_r16,,83.87,0.55,12582912.0,3,0.8895
+reference,4.5_reference,lora_r2,,78.38,0.55,1572864.0,3,0.1112

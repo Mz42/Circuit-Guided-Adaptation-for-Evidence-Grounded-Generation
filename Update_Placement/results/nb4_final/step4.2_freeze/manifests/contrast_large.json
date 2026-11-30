@@ -1,0 +1,32 @@
+{
+  "method": "contrast",
+  "model_id": "EleutherAI/pythia-1.4b-deduped",
+  "target_modules": [
+    "gpt_neox.layers.0.attention.query_key_value",
+    "gpt_neox.layers.0.attention.dense",
+    "gpt_neox.layers.0.mlp.dense_h_to_4h",
+    "gpt_neox.layers.0.mlp.dense_4h_to_h",
+    "gpt_neox.layers.13.attention.query_key_value",
+    "gpt_neox.layers.13.attention.dense",
+    "gpt_neox.layers.13.mlp.dense_h_to_4h",
+    "gpt_neox.layers.13.mlp.dense_4h_to_h",
+    "gpt_neox.layers.11.attention.query_key_value",
+    "gpt_neox.layers.11.attention.dense",
+    "gpt_neox.layers.11.mlp.dense_h_to_4h",
+    "gpt_neox.layers.11.mlp.dense_4h_to_h",
+    "gpt_neox.layers.15.attention.query_key_value",
+    "gpt_neox.layers.15.attention.dense",
+    "gpt_neox.layers.15.mlp.dense_h_to_4h",
+    "gpt_neox.layers.15.mlp.dense_4h_to_h",
+    "gpt_neox.layers.14.attention.query_key_value",
+    "gpt_neox.layers.14.attention.dense",
+    "gpt_neox.layers.14.mlp.dense_h_to_4h",
+    "gpt_neox.layers.14.mlp.dense_4h_to_h"
+  ],
+  "rank": 32,
+  "alpha": 64,
+  "dropout": 0.0,
+  "expected_trainable_parameters": 5242880,
+  "selection_source": "Update_Placement/lib/select.py",
+  "notes": "NB4 frozen set contrast/large (0d46c1b7)"
+}

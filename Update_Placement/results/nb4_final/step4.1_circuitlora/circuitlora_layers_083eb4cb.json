@@ -1,0 +1,39 @@
+{
+ "ranking": [
+  0,
+  4,
+  5,
+  6,
+  3,
+  13,
+  2,
+  7,
+  11,
+  8,
+  9,
+  1,
+  15,
+  12,
+  10,
+  14,
+  17,
+  16,
+  22,
+  18,
+  19,
+  23,
+  21,
+  20
+ ],
+ "faithfulness": {
+  "before": 88.10195327976548,
+  "after": 91.15071038176649
+ },
+ "ft_run_id": "eae77b496edc",
+ "ft_val_acc": 75.9,
+ "circuits": {
+  "before": "/content/drive/MyDrive/ContrastLoRA/big/circuits/nb4/collapsed/circuitlora_before.json",
+  "after": "/content/drive/MyDrive/ContrastLoRA/big/circuits/nb4/collapsed/circuitlora_after.json"
+ },
+ "n_calib": 1000
+}

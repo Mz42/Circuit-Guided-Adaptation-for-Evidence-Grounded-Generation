@@ -1,0 +1,4 @@
+step,method,budget,acc_mean,acc_std,n_params,n_seeds
+4.4_mixed,circuitlora_mixed,mixed,85.28,0.28,10223616.0,3
+4.4_mixed,contrast_mixed,mixed,83.95,0.57,10223616.0,3
+4.4_mixed,random_mixed,mixed,82.45,2.13,10223616.0,3

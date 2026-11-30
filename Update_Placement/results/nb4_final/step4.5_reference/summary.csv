@@ -1,0 +1,4 @@
+step,method,budget,acc_mean,acc_std,n_params,n_seeds
+4.5_reference,full_ft,,82.62,0.85,1414647808.0,3
+4.5_reference,lora_r16,,83.87,0.55,12582912.0,3
+4.5_reference,lora_r2,,78.38,0.55,1572864.0,3

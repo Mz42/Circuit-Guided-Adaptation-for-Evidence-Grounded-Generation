@@ -1,0 +1,80 @@
+{
+ "contrast_minus_circuitlora": {
+  "a": "contrast",
+  "b": "circuitlora",
+  "budget": "medium",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "diff": 1.6833333333333336,
+  "ci_low": 0.5499999999999999,
+  "ci_high": 2.8499999999999996,
+  "ci_level": 95,
+  "per_seed_diff": [
+   0.8499999999999952,
+   2.1499999999999964,
+   2.0500000000000074
+  ]
+ },
+ "contrast_minus_attrsize": {
+  "a": "contrast",
+  "b": "attrsize",
+  "budget": "medium",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "diff": 0.0,
+  "ci_low": 0.0,
+  "ci_high": 0.0,
+  "ci_level": 95,
+  "per_seed_diff": [
+   0.0,
+   0.0,
+   0.0
+  ]
+ },
+ "budgets_other": {
+  "small": {
+   "a": "contrast",
+   "b": "circuitlora",
+   "budget": "small",
+   "seeds": [
+    0,
+    1,
+    2
+   ],
+   "diff": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "ci_level": 95,
+   "per_seed_diff": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "large": {
+   "a": "contrast",
+   "b": "circuitlora",
+   "budget": "large",
+   "seeds": [
+    0,
+    1,
+    2
+   ],
+   "diff": 1.15,
+   "ci_low": -0.0833333333333332,
+   "ci_high": 2.3833333333333333,
+   "ci_level": 95,
+   "per_seed_diff": [
+    0.20000000000000018,
+    2.0500000000000074,
+    1.200000000000001
+   ]
+  }
+ }
+}
