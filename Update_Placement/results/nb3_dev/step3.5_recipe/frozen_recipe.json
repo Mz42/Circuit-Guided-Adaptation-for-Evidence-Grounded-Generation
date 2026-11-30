@@ -1,0 +1,42 @@
+{
+ "model_id": "EleutherAI/pythia-1.4b-deduped",
+ "unit": "layer",
+ "definition": "differ",
+ "definition_runner_up": "underused",
+ "mapping": "half",
+ "use_null": false,
+ "ig_steps": 5,
+ "circuit_frac": 0.05,
+ "rank": 32,
+ "lr_per_budget": {
+  "small": 0.0008,
+  "medium": 0.0008,
+  "large": 0.0004
+ },
+ "budgets": {
+  "small": 1048576,
+  "medium": 2097152,
+  "large": 5242880
+ },
+ "cells": [
+  "function/slope11-20",
+  "addsub/add/nocarry/301-500",
+  "function/slope1-10",
+  "addsub/sub/noborrow/301-500",
+  "addsub/add/carry/1-100",
+  "addsub/sub/borrow/101-300"
+ ],
+ "candidate_sets_path": "outputs/nb2_signal/step2.8_candidates/candidate_sets.json",
+ "contrast_sets": {
+  "small": "contrast|differ|half|layer|small",
+  "medium": "contrast|differ|half|layer|medium",
+  "large": "contrast|differ|half|layer|large"
+ },
+ "attrsize_sets": {
+  "small": "attrsize|half|layer|small",
+  "medium": "attrsize|half|layer|medium",
+  "large": "attrsize|half|layer|large"
+ },
+ "placement_matters": true,
+ "negative_test": false
+}
