@@ -1,0 +1,53 @@
+{
+ "model": "meta-llama/Llama-2-7b-hf",
+ "ig_steps": 5,
+ "circuit_frac": 0.05,
+ "prompt_tokens": [
+  669,
+  659,
+  613
+ ],
+ "oom_float32": true,
+ "oom_stage_float32": "attribution",
+ "oom_msg_float32": "CUDA out of memory. Tried to allocate 41.25 GiB. GPU 0 has a total capacity of 79.25 GiB of which 39.73 GiB is free. Including non-PyTorch memory, this process has 39.51 GiB memory in use. Of the allocated memory 38.50 GiB is allocated by PyTorch, and 515.47 MiB is reserved by PyTorch but unallocated.",
+ "oom_where_float32": [
+  "File \"/usr/local/lib/python3.13/dist-packages/transformer_lens/components/transformer_block.py\", line 160, in forward",
+  "File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl",
+  "File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1794, in _call_impl",
+  "File \"/usr/local/lib/python3.13/dist-packages/transformer_lens/components/abstract_attention.py\", line 339, in forward"
+ ],
+ "peak_gpu_gib_float32": 76.8,
+ "attribution_fit_bfloat16": {
+  "sec_per_prompt": 50.4,
+  "mb_per_prompt_full": 3.0382
+ },
+ "sec_per_prompt": 50.4,
+ "n_edges": 1592881,
+ "n_circuit_edges": 121109,
+ "mb_per_prompt_full": 3.0382,
+ "mb_per_prompt_circuit": 0.231,
+ "finite": true,
+ "nonzero_per_prompt": [
+  1592677,
+  1592660,
+  1592632
+ ],
+ "abs_share_sum_per_prompt": [
+  1.0,
+  1.0,
+  1.0
+ ],
+ "roundtrip_max_abs_err": 7.126946002244949e-07,
+ "roundtrip_same_sign_frac": 1.0,
+ "subset_matches_full": true,
+ "attrsize_finite": true,
+ "edge_module_matrix_shape": [
+  121109,
+  224
+ ],
+ "edge_module_matrix_nnz": 251153,
+ "faithfulness_1prompt": -311.12620676695514,
+ "peak_gpu_gib_bfloat16": 42.4,
+ "dtype_passed": "bfloat16",
+ "ok": true
+}

@@ -547,3 +547,100 @@ def top_up_cell(df_cal: pd.DataFrame, cell_name: str, members, n, seed, exclude_
             except ValueError as e:
                 print("space exhausted:", e)
     return relabel_cells(df_cal, {cell_name: members})
+
+
+# ---------- RAFT / HotpotQA prompts (NB6) ----------
+# Adapted from Martin's RAFT/circuit_analysis/raft_circuitlora_eap.ipynb, cell 4 (commit 6f5cae2):
+# `split_prompt`, `join_prompt`, `to_attr_prompt`, `_swap_gold_docs` and `build_pairs(mode="gold_docs")`.
+# Changes: token counts without special tokens (the check in `attribution._target_ids`); no gold document
+# found -> None (the original returned the clean prompt); distractor documents are tokenized once and their
+# token lists concatenated, instead of tokenizing the joined text once per question (speed on large sets).
+
+_HEAD_RE = re.compile(r'^Document (\d+) \((.*)\): ', re.S)
+
+
+def split_prompt(prompt):
+    """"<instruction>\n\nDocument 1 (T): text\n\n...\n\nQuestion: Q\n<ending>" -> (head, docs, question, ending)."""
+    head, rest = prompt.split('\n\nDocument 1 (', 1)
+    body, tail = ('Document 1 (' + rest).rsplit('\n\nQuestion: ', 1)
+    blocks = body.split('\n\nDocument ')
+    blocks = [blocks[0]] + ['Document ' + b for b in blocks[1:]]
+    docs = []
+    for b in blocks:
+        m = _HEAD_RE.match(b)
+        assert m, b[:80]
+        docs.append({'title': m.group(2), 'text': b[m.end():]})
+    question, ending = tail.split('\n', 1)
+    return head, docs, question, ending
+
+
+def join_prompt(head, docs, question, ending):
+    body = '\n\n'.join(f"Document {i} ({d['title']}): {d['text']}" for i, d in enumerate(docs, 1))
+    return f"{head}\n\n{body}\n\nQuestion: {question}\n{ending}"
+
+
+def to_attr_prompt(head, docs, question):
+    """Attribution prompt: no evidence, ends at "Final answer:", so the next tokens are the answer."""
+    return join_prompt(head, docs, question, 'Final answer:')
+
+
+def _ntok(tok, text):
+    return len(tok(text, add_special_tokens=False)['input_ids'])
+
+
+def _contains(text, answer):
+    return answer.strip().lower() in text.lower()
+
+
+def _swap_gold_docs(tok, head, docs, q, gold, answer, src_ids, rng, target_len, tries=40):
+    # Replace each gold document's text with a window of distractor tokens of the same length.
+    # Retry with new windows until the whole prompt has exactly the clean prompt's token count.
+    def window(n):
+        for _ in range(50):
+            start = rng.randrange(0, max(1, len(src_ids) - n - 1))
+            cand = tok.decode(src_ids[start:start + n]).strip().replace('\n', ' ')
+            if _ntok(tok, cand) == n and not _contains(cand, answer):
+                return cand
+        return None
+    gold_idx = [i for i, d in enumerate(docs) if d['title'] in gold]
+    if len(gold_idx) < len(gold):   # a gold title not found (e.g. a Unicode mismatch): don't half-corrupt
+        return None
+    for _ in range(tries):
+        new_docs = [dict(d) for d in docs]
+        lens = {i: _ntok(tok, docs[i]['text']) for i in gold_idx}
+        for i in gold_idx:
+            new_docs[i]['text'] = window(lens[i]) or new_docs[i]['text']
+        # boundary effects can shift the total by a token or two: resize the last gold document to fix it
+        for _ in range(6):
+            diff = _ntok(tok, to_attr_prompt(head, new_docs, q)) - target_len
+            if diff == 0:
+                break
+            j = gold_idx[-1]
+            lens[j] -= diff
+            cand = window(lens[j]) if lens[j] > 0 else None
+            if cand is None:
+                break
+            new_docs[j]['text'] = cand
+        corrupted = to_attr_prompt(head, new_docs, q)
+        if _ntok(tok, corrupted) == target_len and all(new_docs[i]['text'] != docs[i]['text'] for i in gold_idx):
+            return corrupted
+    return None
+
+
+def gold_docs_corruptions(tok, prompts, answers, gold_titles, seed=0) -> list:
+    """Martin's "gold_docs" rule for attribution prompts (`to_attr_prompt` form): each gold document's text is
+    replaced by distractor text of the same token length (titles kept), taken from OTHER questions' non-gold
+    documents that don't contain this answer. The answer stays the same. Returns one corrupted prompt (same
+    token count as the clean one) or None per question."""
+    rng = random.Random(seed)
+    parsed = [split_prompt(p) for p in prompts]
+    dis = []   # per question: (lower-cased text, token ids) of its non-gold documents
+    for (_, docs, _, _), gold in zip(parsed, gold_titles):
+        texts = [d['text'].replace('\n', ' ') for d in docs if d['title'] not in gold]
+        dis.append([(t.lower(), tok(t, add_special_tokens=False)['input_ids']) for t in texts])
+    out = []
+    for i, ((head, docs, q, _), ans, gold) in enumerate(zip(parsed, answers, gold_titles)):
+        a = ans.strip().lower()
+        src = [x for j, ds in enumerate(dis) if j != i for t, ids in ds if a not in t for x in ids]
+        out.append(_swap_gold_docs(tok, head, docs, q, set(gold), ans, src, rng, _ntok(tok, to_attr_prompt(head, docs, q))))
+    return out

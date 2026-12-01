@@ -15,7 +15,7 @@ case "$1" in
     # tar over ssh, not rsync: many GPU images have no rsync installed.
     if [ "$1" = push-remote ]; then
       ( cd "$HERE" && COPYFILE_DISABLE=1 tar --exclude __pycache__ -czf - lib notebooks remote_setup.sh -C "$HERE/.." \
-          RAFT/raft_circuitlora_train_eval.py RAFT/configs ) |
+          RAFT/raft_circuitlora_train_eval.py RAFT/configs RAFT/calibration ) |
         ssh $SSH_OPTS "$HOST" "mkdir -p '$RPATH/code' '$RPATH/outputs' && rm -rf '$RPATH/code/lib' && tar -xzf - -C '$RPATH/code'"
       echo "pushed lib/, notebooks/, remote_setup.sh and the RAFT harness to $DEST/code"
     else
@@ -36,10 +36,11 @@ case "$1" in
     # No -u: the builders in the repo are the source of truth. Close Colab tabs before pushing,
     # or an open tab may autosave the old notebook over the new one.
     rsync -a --itemize-changes --exclude '__pycache__' "$HERE/notebooks/" "$DRIVE/code/notebooks/"
-    # NB5 step 5.8 loads manifests with the RAFT harness, so push it too (read-only copy).
+    # The RAFT harness (NB6 manifests) and R2's calibration prompts (NB6), pushed as read-only copies.
     mkdir -p "$DRIVE/code/RAFT"
     rsync -a "$HERE/../RAFT/raft_circuitlora_train_eval.py" "$DRIVE/code/RAFT/"
     rsync -a "$HERE/../RAFT/configs/" "$DRIVE/code/RAFT/configs/"
+    rsync -a "$HERE/../RAFT/calibration/" "$DRIVE/code/RAFT/calibration/"   # NB6 R2 check reads real RAFT prompts
     echo "pushed lib/, notebooks/ and the RAFT harness to $DRIVE/code" ;;
   pull)
     # Notebooks are NOT pulled back: the builders are the source of truth and Colab copies carry outputs.

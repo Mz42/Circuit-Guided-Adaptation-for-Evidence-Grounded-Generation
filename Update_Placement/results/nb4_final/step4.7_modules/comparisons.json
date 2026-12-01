@@ -1,0 +1,78 @@
+{
+ "differ_module_minus_attrsize_module/medium": {
+  "a": "contrast_module",
+  "b": "attrsize_module",
+  "budget": "medium",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "diff": 1.2333333333333332,
+  "ci_low": 0.26666666666666666,
+  "ci_high": 2.216666666666667,
+  "ci_level": 95,
+  "per_seed_diff": [
+   0.6000000000000005,
+   0.9000000000000008,
+   2.200000000000002
+  ]
+ },
+ "differ_module_minus_differ_layer/medium": {
+  "a": "contrast_module",
+  "b": "contrast",
+  "budget": "medium",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "diff": -0.3,
+  "ci_low": -1.2666666666666666,
+  "ci_high": 0.6333333333333333,
+  "ci_level": 95,
+  "per_seed_diff": [
+   -0.14999999999999458,
+   -0.44999999999999485,
+   -0.30000000000000027
+  ]
+ },
+ "differ_module_minus_attrsize_module/large": {
+  "a": "contrast_module",
+  "b": "attrsize_module",
+  "budget": "large",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "diff": 0.5499999999999999,
+  "ci_low": -0.31666666666666665,
+  "ci_high": 1.4166666666666665,
+  "ci_level": 95,
+  "per_seed_diff": [
+   0.7000000000000006,
+   0.9000000000000008,
+   0.04999999999999449
+  ]
+ },
+ "differ_module_minus_differ_layer/large": {
+  "a": "contrast_module",
+  "b": "contrast",
+  "budget": "large",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "diff": 0.8,
+  "ci_low": -0.050000000000000024,
+  "ci_high": 1.633333333333333,
+  "ci_level": 95,
+  "per_seed_diff": [
+   1.650000000000007,
+   0.04999999999999449,
+   0.7000000000000006
+  ]
+ }
+}

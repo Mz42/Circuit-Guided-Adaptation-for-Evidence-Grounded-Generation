@@ -4,6 +4,249 @@
 
 ---
 
+## 0. Status and handoff *(updated 2026-11-30; read this first)*
+
+Ethan's part (method development on Pythia) is ending. The work passes to **Jaden** (RAFT) and **Martin** (update method). **Poster due 2026-12-02; results freeze the night of 2026-12-01.** Sections 1–11 below are the original plan and the record of how NB1–NB4 were run; this section says where things stand and what is left. Decisions: `DESIGN_LOG.md` D61–D77.
+
+### 0.1 Who does what
+| Person | Owns |
+|---|---|
+| **Ethan** | Pythia development and evaluation (NB1–NB4, done); the two remaining tasks R1–R2 (§0.3); the handoff notes |
+| **Jaden** | RAFT: the calibration set and success rule for ContrastLoRA, running NB6 for ContrastLoRA's placement, and **all RAFT training and evaluation** (§0.4 B) |
+| **Martin** | A weight-update method other than plain LoRA, possibly using circuit information: first on Pythia arithmetic (§0.4 A), then given to Jaden for RAFT. **Already done (commit `6f5cae2`, 2026-11-29):** CircuitLoRA's layer selection on RAFT (EAP-IG on Llama-2-7B, 32 calibration questions; layers 0, 5–11) and the CircuitLoRA and Random manifests; see `RAFT/results/raft/circuitlora_eap_v1/README.md`. |
+
+### 0.2 What is done (Ethan), with outcomes
+All results: `results/` (pulled from Drive); every training run: `results/runs_nb*.csv`; every decision with evidence: `results/decisions.json`.
+
+| Notebook | Outcome |
+|---|---|
+| **NB1** categories | 6 Pythia arithmetic categories kept (function slope 1–10 and 11–20; add/nocarry 301–500; sub/noborrow 301–500; add/carry 1–100; sub/borrow 101–300). Llama-2 arithmetic has no room for placement to matter (random placement scores 96–100% on the add/sub and function cells), so stage 2 skips straight to RAFT (D64). |
+| **NB2** signal check | Passed: "differ" stability 0.91, overlap with AttrSize 0.70 (exactly at the 0.7 guide). Circuits reproduce 89–96% of the model's behavior. ContrastLoRA's picks are mostly AttrSize's (7 of 10 modules at medium), partly by construction: "differ" only scores edges inside the top-5% circuits, which is itself a size filter (D68). |
+| **NB3** tuning (validation) | Placement matters a lot (placements range 38–83 vs seed noise 0.7). Frozen recipe: whole **layers**, "differ", half-and-half mapping, no shuffled-label null, learning rate 8e-4 (small, medium) / 4e-4 (large). Layers were chosen because two late-layer-only placements failed; by average accuracy, modules were better (79.6 vs 66.9) (D69). |
+| **NB4** final test (3 seeds, 2,000 problems) | See the table below. |
+
+NB4 test accuracy (%, mean of 3 seeds; budgets = adapters worth 1 / 2 / 5 layers at rank 32 = 1.05M / 2.10M / 5.24M parameters):
+
+| Method | small | medium | large |
+|---|---|---|---|
+| ContrastLoRA | 79.75 (layer 0) | **84.42** (layers 0, 13) | **85.08** |
+| AttrSize | 74.85 (layer 13) | 84.42 (same layers as ContrastLoRA) | 84.90 |
+| CircuitLoRA | 79.75 (same layer as ContrastLoRA) | 82.73 (layers 0, 4) | 83.93 |
+| Random | 71.33 | 79.97 | 82.40 |
+
+References: untuned 23.0; LoRA rank 2 78.38; LoRA rank 16 on all modules (12.6M) 83.87; full fine-tuning 82.62. CircuitLoRA's own mixed-rank setup (rank 32 on its top 5 layers, rank 8 elsewhere): CircuitLoRA 85.28, ContrastLoRA 83.95, Random 82.45.
+
+**What this supports (for the poster):**
+1. Placement matters on Pythia arithmetic; late-layer-only placements score up to 45 points below the best placement (38.1 vs ~83 on validation, one seed).
+2. EAP-IG attribution on the base model alone (ContrastLoRA and AttrSize) matches or beats CircuitLoRA's placement **without its preliminary fine-tune**: +1.7 points at medium (95% CI [+0.55, +2.85], all 3 seeds positive). Caveat: the same two placements tied on validation (−0.2). No prior paper in `papers/` compares frozen-model placement against CircuitLoRA.
+3. The success/failure contrast changes the choice only at the small budget, where it picks a much better layer than AttrSize (+4.9, all seeds) — the pre-planned test of the idea (D30). The small budget's share of the model (0.07%) is the size of default LoRA (RAFT's rank-8 q/v LoRA is 0.06% of Llama-2-7B).
+4. In CircuitLoRA's own mixed-rank setup, CircuitLoRA leads by 1.3.
+5. **R1 (module sets, added after the frozen recipe, D70/D75):** where ContrastLoRA and AttrSize choose different modules, the success/failure contrast wins at medium: +1.23 points (95% CI [+0.27, +2.22], all 3 seeds positive; 84.12 vs 82.88); at large +0.55 ([−0.32, +1.42], all seeds positive), and module ContrastLoRA (85.88) is the best large row. Modules tie layers at medium (−0.30). Module sets are up to 6% larger than the layer sets at medium; report `n_params`.
+
+### 0.3 Remaining for Ethan (before handoff)
+| # | Task | Status |
+|---|---|---|
+| **R1** | **Module-level test** (design fixed in D70 before running): ContrastLoRA "differ" and "underused" and AttrSize as **module** sets at medium and large, 3 seeds, train on train, score on test, learning rate per budget as frozen. Answers (a) ContrastLoRA vs AttrSize where they choose differently, (b) modules vs layers (module "differ" vs NB4's layer "differ"). Added as NB4 step 4.7; the run cache skips everything NB4 already trained. Reported as an analysis added after the frozen recipe. | **done** (D75): unit = module; module C − AttrSize +1.23 [+0.27, +2.22] at medium |
+| **R2** | **First real run of Llama-2 EAP-IG, on real HotpotQA prompts** (stand-alone R2 section at the top of NB6; run the setup cell and the R2 cell only). The Llama-2 path in `lib/attribution.py` is written (multi-token log-prob metric, memory-saving load, circuit-edges-only storage) but has only been tested in parts with Llama's tokenizer, never on the 7B model. On ~3 RAFT-format prompts, R2 calls the same functions Jaden will use for the full run (loader → per-problem scores → circuit-edge subset → `load_scores`). It reports peak GPU memory, time per prompt, prompt length, whether the scores are finite and round-trip, whether the shares sum to ~1, and the disk size per problem. Bugs it finds are fixed by Ethan before handoff. The corruption rule used here is a placeholder; the real one is Jaden's call. | **done** (D76): passes in bf16; 42.4 GB peak, 50.4 s per prompt; fp32 OOM |
+| R4 | **NB6 tooling (D71):** `MODULE_SPACE="qv"`, budget 4,194,304, unit from R1; Martin's `gold_docs` corruption as the default rule; calibration prompts ending at `Final answer:`; F1 success rule; exclude-ID files (`RAFT/calibration/exclude_ids/`); model switch for Pythia-on-RAFT (`MODEL_ID`; Pythia: 1,048,576, all 4 module types). Port of Martin's rule in `lib/data.py` (`gold_docs_corruptions`, test `tests/test_raft_pairs.py`). | built, reviewed, smoke-tested at both units; NB6 stops until R1 has written `module_analysis` |
+| R3 | Handoff notes: `HANDOFF_RAFT.md` (Jaden), `HANDOFF_UPDATE_METHOD.md` (Martin), written after R1–R2. | to do |
+
+### 0.4 Evaluation protocols: who runs what, exactly
+Every method is *where the adapters go* (placement) × *how they are updated* (update rule: plain LoRA, or Martin's rule "M", name to be chosen). Every comparison holds the **trainable-parameter count fixed** (the midway report's contribution 2), and pairs methods by seed and by test question.
+
+**Comparisons fixed in advance, the same on both tasks (D71).** C = ContrastLoRA.
+- *Placement (plain LoRA):* C − Random; **C − CircuitLoRA (primary)**; C − AttrSize; CircuitLoRA − Random; C − standard LoRA (RAFT only; on Pythia the reference rows play this role). RAFT also (D72): C-all − C (does the q/v restriction hurt?); C-all − Random-all.
+- *Update rule:* C + M − C; C + M − CircuitLoRA; CircuitLoRA + M − CircuitLoRA (D73). Pythia also: AttrSize + M − AttrSize; C + M − AttrSize + M.
+- Each: mean over seeds, 95% paired-bootstrap CI over test questions (pooled over seeds), and the per-seed differences. One primary comparison per task; the rest are secondary, with no multiple-comparison correction (say so on the poster).
+
+#### A. Pythia arithmetic: Martin (his update rule), building on Ethan's finished runs
+| | Setting |
+|---|---|
+| Model and data | Pythia-1.4B-deduped; the 6 categories; `outputs/data/pythia/train.csv` (4,500), `validation.csv` (1,000), `test.csv` (2,000). Never train or tune on test. |
+| Training | `lib/train.py` exactly as in NB4 (4 epochs, batch 8 × grad-accum 4, weight decay 0.01), with `RunConfig(update="<your entry in UPDATE_METHODS>")` (`lib/lora.py`; the `update` field passes it to `lora.apply`, added 2026-11-30, D73). New method names, so cached NB4 runs are untouched. Rows go to `outputs/runs_martin.csv` (D72). |
+| Placements (fixed; don't re-select) | From `results/nb4_final/step4.2_freeze/sets.json` (layers) and, for module sets, `results/nb2_signal/step2.8_candidates/candidate_sets.json` (keys `contrast|differ|half|module|<budget>`, `attrsize|half|module|<budget>`; the sets R1 trains). **All three budgets (D73), medium first:** small C = CircuitLoRA = {0}, AttrSize {13}; medium C = AttrSize = {0, 13}, CircuitLoRA {0, 4}; large C {0, 11, 13, 14, 15}, AttrSize {0, 6, 11, 13, 15}, CircuitLoRA {0, 3, 4, 5, 6}. Run every distinct (placement, budget) set + M; see §0.4 E. |
+| Budget | Your update's trainable parameters must equal the plain-LoRA set's count (e.g. 2,097,152 for the medium layer sets) to within half a module; adjust your rank (or equivalent) to hit it, and record `n_params`. **Every** trainable parameter of M counts (scales, gates, magnitude vectors included), and all of them sit in the placement's modules (D71). |
+| Learning rate | Plain LoRA uses 8e-4 at medium (tuned in NB3). Your rule may need its own: try 3 rates on **validation** with the ContrastLoRA placement, 2 seeds (6 runs); keep the best (within 0.5 points, the one closer to 8e-4). **If the chosen rate is above 8e-4** (the top of plain LoRA's grid), also run plain LoRA at that rate on validation (2 seeds) and, if plain LoRA is also better there, rerun plain LoRA at that rate on the medium C and CircuitLoRA sets (3 seeds each) and use those in the medium comparisons (D71, D74), so "M beats LoRA" can't just mean "higher rate". At the small budget, reuse M's medium rate; at large, half of it (plain LoRA's large rate is half its medium rate, 4e-4 vs 8e-4). No new search (D73). |
+| Test runs | Seeds 0, 1, 2 (the same as NB4, so runs pair up), on every distinct set at the three budgets (~21–24 runs, ~1–3 min each; medium first). Optional: Random + M on NB4's three random medium sets, to show whether M helps everywhere or only on good placements. |
+| Which sets (R1 → module, D75) | Definition "differ". Medium and large: the module sets for C and AttrSize (`candidate_sets.json`); CircuitLoRA always whole layers. Small: the layer sets (C = CircuitLoRA = {0} vs AttrSize = {13}, where the success/failure contrast won by +4.9) **and** the C-module set (identical to AttrSize's at small), which needs its own 3 plain-LoRA runs. The plain-LoRA counterpart of every other "+ M" run is the NB4 step 4.3 or 4.7 run with the same set and seed. |
+| Comparisons fixed in advance | The shared list above (update-rule part), plus C + M − AttrSize + M (does the success/failure idea still matter under M?). Reuse NB4's `paired_bootstrap` over the 2,000 test problems. |
+| Getting M to RAFT | Deliver M as an option of the RAFT harness (`RAFT/raft_circuitlora_train_eval.py`; it builds adapters with peft directly and does not import `lib/lora.py`) **by Dec 1 noon**, so Jaden can run C + M. On RAFT, M's rate = the RAFT placement rate × (M's Pythia rate / 8e-4). |
+| Reported | Test accuracy overall and per category, `n_params`, minutes, GPU; rows appended to `outputs/runs_martin.csv` and logged to W&B. The plain-LoRA numbers to compare against are in §0.2 (ContrastLoRA 84.42, CircuitLoRA 82.73 at medium). |
+
+#### B. RAFT HotpotQA: Jaden (all training and evaluation), with placements from Martin and NB6
+**Order of work (D71; the runs that don't need NB6 start first, because NB6 attribution is the critical path):**
+1. Fix the harness bug: `rank_pattern=... or None` → `or {}` and the same for `alpha_pattern` (`RAFT/raft_circuitlora_train_eval.py:209-210`). Without it, `get_peft_model` crashes on **every** manifest, Martin's included (peft 0.17.1). **Fix the evaluation code before any test-set row (D74):** turn the KV cache on before `generate` (training turns it off), plus batched generation if one evaluation still takes > ~45 min; untuned is scored through the harness at lr 0. Then smoke-test one manifest end to end.
+2. Build the ~1,000-question test set; time one evaluation.
+3. Standard LoRA through the harness; learning-rate sweep; Random ×3; CircuitLoRA.
+4. Calibration file → NB6 → ContrastLoRA and AttrSize.
+5. ContrastLoRA + M, once Martin's harness option works.
+6. B2 gate.
+
+| | Setting |
+|---|---|
+| Model and data | Llama-2-7B; 128 training questions; 25-question pilot set (smoke tests and the learning-rate sweep only); **test set of ~1,000 questions** (D71): the old 200 (`expanded_eval_200_v1`) plus ~800 new ones chosen by the same rule (HotpotQA validation, streaming shuffle; excluding the 128/25 IDs and every calibration ID; prompt + target must fit 1,024 tokens). Score each (method, seed) once; no re-scoring after looking. Check `n` equals the test-set size in every metrics file (the harness silently drops prompts over `max_seq_len`). **If one evaluation takes more than ~45 min**, add batched generation to the harness or fall back to 500 questions. |
+| Budget and modules | 4,194,304 trainable parameters for every method; **q_proj/v_proj only** (except the D72 "-all" pair: all 7 module types, within half a module) (the module space of the baseline LoRA and of Martin's CircuitLoRA files). Placement methods use rank 32, alpha 64, dropout 0.05 (Martin's manifests); standard LoRA is rank 8 in every layer (same count). Every manifest should hit the count exactly (q/v modules at rank 32: 262,144 each); check `trainable_parameters` in each run's output, since the harness's default tolerance is 20%. |
+| Training | The harness settings of the standard-LoRA baseline (epochs 1, grad-accum 8, prompt format, decoding: greedy, 128 new tokens) for every method; only the manifest and the learning rate change. |
+| Learning rate | Standard LoRA: 2e-4 (its own setting). **Placement rows:** sweep 2e-4 / 4e-4 / 8e-4 on the CircuitLoRA manifest (3 runs), scored on the 25 pilot questions plus final training loss; use one rate for every placement row (Random, CircuitLoRA, ContrastLoRA, AttrSize); take a higher rate only if it is clearly better (pilot noise is about ±9 points). Log the final training loss of every run. |
+| Seeds | **Seed 423** for every row (the seed of the existing baselines and the harness default). Random: run all 3 random manifests (how much random placements vary is part of the answer). Extra seeds (424, 425) only for ContrastLoRA and CircuitLoRA, if time allows. |
+
+| Row | Placement source | Status |
+|---|---|---|
+| 1 Untuned | — | done on the 200 (4.0% exact match); re-score on the full test set |
+| 2 Standard LoRA (rank 8, q/v, all 32 layers) | a 64-module rank-8 manifest | 35.0% on the 200, trained **outside** the harness; **retrain through the harness** (~2 min) and score on the full test set |
+| 3 Full fine-tuning | — | 40.0% on the 200; re-score on the full test set if its checkpoint exists, otherwise report it on the 200 only |
+| 4 Random | unit = layer: `RAFT/configs/random_layers_seed{0,1,2}.json` (Martin); unit = module: NB6's 3 module-level random manifests | to train |
+| 5 CircuitLoRA (q/v in layers 0, 5–11) | `RAFT/configs/circuitlora_manifest.json` (Martin) | to train |
+| 6 ContrastLoRA | NB6 manifest (q/v; unit = R1's recommendation: 8 whole layers or 16 modules) | NB6, then train |
+| 7 AttrSize | NB6 manifest (`attrsize`) | **required** (D71); NB6, then train |
+| 8 ContrastLoRA + M, CircuitLoRA + M (D73) | rows 6 and 5 manifests, Martin's update rule (harness option); optional: standard LoRA + M | after Martin's rule works |
+| 9 ContrastLoRA-all, Random-all (D72) | NB6 `manifest_contrastlora_all.json`, `manifest_random_all_seed6000.json`: all 7 module types, module unit, 4.19M within half a module | NB6, then train |
+
+| | Setting |
+|---|---|
+| Metrics | Exact match (primary), token F1, and **parse rate printed next to exact match** (unparsed answers count as wrong, so a placement that changes the output format moves exact match); overall, and per HotpotQA `type` (bridge vs comparison; join `type` by `id`, descriptive only). |
+| Comparisons fixed in advance | The shared list above (§0.4, top). Primary: ContrastLoRA − CircuitLoRA. If NB6's signal check fails, ContrastLoRA is still trained and reported as a weak-signal row (D74). Random = the mean over the 3 random sets. Each with a paired bootstrap over the test questions. Noise: on 1,000 questions at one seed, a paired difference has a 95% CI of about ±3.4 points (on the old 200, about ±7.7); state the minimum detectable effect on the poster. |
+| Logging | `RAFT/results/raft/runs_raft.csv`, one row per (method, update rule, seed): manifest, `n_params`, learning rate, final training loss, exact match, F1, parse rate, n, GPU, minutes. W&B run name `raft/{model}/{placement}/{update}/s{seed}` in project `ContrastLoRA` (team `ethantran-carnegie-mellon-university`). Ethan merges the final poster table on Dec 1 night. |
+| Also reported | NB6's signal check (stability, overlap with AttrSize) and the faithfulness of ContrastLoRA's success/failure circuits, next to Martin's CircuitLoRA faithfulness (−0.08 before, 0.18 after; CircuitLoRA's bar is 0.7). Low faithfulness means a weak placement signal for both methods. Footnote: the two are not directly comparable (Martin: first-answer-token metric, 32 questions; NB6: whole-answer metric, N questions). |
+
+#### B2. RAFT HotpotQA on Pythia-1.4B: Jaden, gate only for the poster (D71)
+**Gate** (minutes): base Pythia-1.4B on 100 calibration-pool prompts (never the 128/25/test questions) in the same format NB6 uses (ending at `Final answer:`), labelled with the **F1 rule** (an absolute rule; NB6's "soft" rule gives ~50/50 by construction and must not be used here). Pass if ≥ 5% are successes; also report the calibration size needed for ≥ 30 successes and ≥ 30 failures per group (about 30 / success rate per group). Report the result either way.
+
+Only if B is finished and the gate passes, run the same rows and comparisons as B on Pythia, with these differences:
+| | Pythia-1.4B setting |
+|---|---|
+| Budget | 1,048,576 trainable parameters (0.07% of the model, the same share as RAFT's 4.19M on Llama-2; Pythia's "small" budget = one whole layer at rank 32) |
+| Module space | Pythia has fused attention (`query_key_value`) with no separate q/v, so use all 4 Pythia module types for every placement method |
+| Standard LoRA baseline | One uniform rank on `query_key_value` in all 24 layers: rank 5 = 983,040 (6% under the budget; state it) |
+| Full fine-tuning, untuned | New runs |
+| Harness | No code change: `--model-id EleutherAI/pythia-1.4b-deduped --model-revision <Pythia commit>` (the default revision is Llama's) |
+| CircuitLoRA | Martin's `RAFT/circuit_analysis/` notebook is hard-coded to Llama (32 layers, q/v), so it needs porting; or `scoring.circuitlora_layer_ranking`. "After" model: Pythia standard LoRA |
+| ContrastLoRA, AttrSize, Random | NB6 with `MODEL_ID` set to Pythia (R4) |
+| Learning rate, seeds | Same procedure as B |
+
+#### C. Pythia: Ethan (finishing)
+NB4 (done), R1 module test, R2 Llama check, R4 NB6 tooling (§0.3), Pythia poster panels, merging the final poster table.
+
+#### D. Coverage matrix (every cell has an owner)
+| Task / model | Placement | Plain LoRA | Martin's update (M) |
+|---|---|---|---|
+| Arithmetic / Pythia | Random | Ethan, done | Martin (optional) |
+| | CircuitLoRA | Ethan, done | **Martin** |
+| | AttrSize | Ethan, done (+ R1 modules) | **Martin** |
+| | ContrastLoRA | Ethan, done (+ R1 modules) | **Martin** |
+| | References (untuned, LoRA r2/r16, full FT) | Ethan, done | — |
+| RAFT / Llama-2 | Untuned, full FT | Jaden (re-score on the full test set) | — |
+| | Standard LoRA | Jaden (retrain through the harness) | — |
+| | Random | placement Martin (done) or NB6; train Jaden | — |
+| | CircuitLoRA | placement Martin (done); train Jaden | **Jaden** (D73) |
+| | ContrastLoRA | placement Jaden via NB6; train Jaden | **Jaden** (Martin's harness option) |
+| | AttrSize | **Jaden via NB6 (required)** | — |
+| | ContrastLoRA-all, Random-all (D72) | Jaden via NB6 | — |
+| RAFT / Pythia | gate | Jaden (tooling: Ethan's R4) | — |
+| | all rows of RAFT / Llama-2 | Jaden, only if B is done and the gate passes | — |
+| Arithmetic / Llama-2 | — | dropped (no room for placement, D64/D70) | — |
+
+#### E. Every remaining run (who, model, task, set, seeds)
+C = ContrastLoRA ("differ"), M = Martin's update rule. "Eval" = scoring a model without new training. Plain-LoRA counterparts of every "+ M" run already exist (NB4 / R1), paired by seed.
+
+**Pythia-1.4B, arithmetic (test 2,000; validation 1,000)**
+| Who | Run | Placement (set) | Budget | Seeds | Scored on | # |
+|---|---|---|---|---|---|---|
+| Ethan (R1) | C-module, plain | `contrast\|differ\|half\|module` | medium, large | 0–2 | test | 6 |
+| Ethan (R1) | C-module "underused", plain | `contrast\|underused\|half\|module` | medium, large | 0–2 | test | 6 |
+| Ethan (R1) | AttrSize-module, plain | `attrsize\|half\|module` | medium, large | 0–2 | test | 6 |
+| Martin | C + M, learning-rate search (3 rates) | C, layers {0, 13} | medium | 0, 1 | validation | 6 |
+| Martin | plain LoRA at M's rate (only if M's rate > 8e-4) | C, layers {0, 13} | medium | 0, 1 | validation | 2 |
+| Martin | **C + M**, **AttrSize + M**, **CircuitLoRA + M** | C-module, AttrSize-module (R1 → module, D75); CircuitLoRA {0, 4} | medium (first) | 0–2 | test | 9 |
+| Martin | **C + M**, **AttrSize + M** | layer sets: C = CircuitLoRA = {0}; AttrSize {13} | small | 0–2 | test | 6 |
+| Martin | **C-module + M** and its plain-LoRA run (D75) | `contrast\|differ\|half\|module\|small` (= AttrSize's module set at small) | small | 0–2 | test | 6 |
+| Martin | **C + M**, **AttrSize + M**, **CircuitLoRA + M** | C-module, AttrSize-module; CircuitLoRA {0, 3, 4, 5, 6} | large | 0–2 | test | 9 |
+| Martin (only if D74 applies) | plain LoRA at M's rate | C-module, CircuitLoRA | medium | 0–2 | test | 6 |
+| Martin (optional) | Random + M | NB4's 3 random medium sets | medium | as NB4 | test | 3 |
+
+**Llama-2-7B, RAFT HotpotQA (test ~1,000; pilot 25; seed 423)**
+| Who | Run | Placement (manifest) | # train | # eval |
+|---|---|---|---|---|
+| Jaden | Untuned | — | 0 | 1 |
+| Jaden | Full fine-tuning | — (re-score if the checkpoint exists, else the old 200 only) | 0 | 1 |
+| Jaden | Standard LoRA, rank 8, lr 2e-4 | all 32 layers' q/v (64 modules) | 1 | 1 |
+| Jaden | Learning-rate sweep, 2e-4 / 4e-4 / 8e-4 | CircuitLoRA | 3 | 3 on the pilot set; the harness has no evaluate-only mode, so the CircuitLoRA test run reruns the chosen rate (~2 min of training) |
+| Jaden | **CircuitLoRA** | `RAFT/configs/circuitlora_manifest.json` | 1 (rerun at the chosen rate) | 1 |
+| Jaden | **Random ×3** | unit = layer: `RAFT/configs/random_layers_seed{0,1,2}.json`; unit = module: NB6 `manifest_random_seed600{0,1,2}.json` | 3 | 3 |
+| Jaden | **ContrastLoRA** (q/v) | NB6 `manifest_contrastlora.json` | 1 | 1 |
+| Jaden | **AttrSize** (q/v) | NB6 `manifest_attrsize.json` | 1 | 1 |
+| Jaden | **ContrastLoRA-all** (all 7 module types, D72) | NB6 `manifest_contrastlora_all.json` | 1 | 1 |
+| Jaden | **Random-all** (D72) | NB6 `manifest_random_all_seed6000.json` (the other two if time) | 1 | 1 |
+| Jaden | **ContrastLoRA + M** | NB6 `manifest_contrastlora.json` + Martin's harness option | 1 | 1 |
+| Jaden | **CircuitLoRA + M** (D73) | Martin's manifest + M | 1 | 1 |
+| Jaden (optional) | Standard LoRA + M (M without placement) | q/v in all 32 layers + M | 1 | 1 |
+| Jaden (optional) | Seeds 424, 425 for ContrastLoRA and CircuitLoRA | as above | 4 | 4 |
+
+Required: ~13 trainings and ~13 test evaluations (evaluation on ~1,000 questions is the main cost). No-training work: NB6 (labelling, attribution, signal check, faithfulness), Ethan's R2.
+
+**Pythia-1.4B, RAFT (Jaden):** the gate only (base Pythia on 100 calibration-pool prompts, F1 rule; no training). The full B rows only if B is done and the gate passes (§0.4 B2).
+
+### 0.5 Already done for you vs what you decide
+**Jaden (RAFT).** *Done:* the library: EAP-IG with the multi-token Llama-2 metric (`attribution.py`), circuits, contrast and AttrSize scores (`scoring.py`), the budget filler and manifests in your harness's format, stating rank, alpha and dropout so they override its rank-8 default (`budget.py`, `select.py`); the NB6 skeleton (§9) with each section's decision rule; R2's Llama check. *Set for you (D71):* module space q/v, budget 4,194,304, unit from R1; Martin's `gold_docs` corruption as the default rule (the same rule as CircuitLoRA); calibration prompts ending at `Final answer:` (Martin's `to_attr_prompt`); the F1 success rule as the default; exclude-ID files in `RAFT/calibration/exclude_ids/`. *You decide:* the calibration set (HotpotQA training questions, none from the 128/25/test sets; the 32-example set gives about 1 exact-match success, too few) and its `category` column; the F1 threshold; what to do if long prompts don't fit in memory (R2's result, §9 item 2). *Known bug in your harness, fix first:* `rank_pattern ... or None` → `or {}` (§0.4 B step 1).
+
+*What NB6 does for you, section by section* (it takes you from a calibration file to manifests your harness trains; everything after that is in your harness):
+| NB6 section | What it does | Your input |
+|---|---|---|
+| R2 (top) | First real run of Llama-2 EAP-IG on 3 RAFT prompts: memory, time, numeric checks (Ethan runs it before handoff) | none |
+| Config | Your settings in one cell | `MODEL_ID` (Llama-2 or Pythia), calibration file path, excluded-ID lists (add the new test IDs), `SUCCESS_RULE` / F1 threshold, `IG_STEPS` |
+| 1 Load calibration | Reads the file (JSON or CSV: `id, prompt, answer, gold_titles, category`), drops any question in the exclude lists, rewrites each RAFT prompt to end at `Final answer:`, splits each category into short- and long-answer groups, checks the context length | the file |
+| 2 Long-prompt check | Memory and time per prompt on your file, and the projected hours for the full set | — |
+| 3 Corruption rule | Makes a same-length "twin" of each question: Martin's `gold_docs` rule first (both gold documents replaced by same-length distractor text; the answer stays the same), the whole-word entity swap as fallback; keeps the first that works for ≥ 90% | confirm |
+| 4 Success labels | Base Llama-2 answers every calibration question (cheap); marks right or wrong under `SUCCESS_RULE`; drops cells short of 30 right / 30 wrong; keeps at most 40 right + 40 wrong per cell for attribution (D77) | the rule, the pool size |
+| 5 Attribution and signal check | EAP-IG on every question → success and failure circuits → ContrastLoRA and AttrSize module scores → stability and overlap with AttrSize (guides 0.5 / 0.7) | — |
+| 6 Selection | Budget filler picks ContrastLoRA, AttrSize and 3 matched Random sets at exactly 4,194,304 parameters (q/v; 8 whole layers or 16 modules, per R1) | — |
+| 7 Manifests | JSON files your harness reads: modules, rank, alpha, dropout 0.05, expected parameter count | — |
+
+*Not in NB6:* CircuitLoRA on RAFT (**done by Martin**, commit `6f5cae2`: manifests in `RAFT/configs/`), all training and evaluation (yours, §0.4 B), and Martin's update method on RAFT.
+
+*Why these NB6 defaults:* `MODULE_SPACE = "qv"` is the module space of Martin's CircuitLoRA and Random files and of the LoRA baseline, and Martin's corruption rule gives both methods the same corruption rule (not identical pairs: NB6 draws distractor text from the whole calibration set). Note: Martin's 32 calibration questions come from the 128 training questions (allowed for CircuitLoRA's selection); ContrastLoRA needs many more questions with both right and wrong answers, so build a larger set from HotpotQA's training split as described below.
+
+*Suggested tests for the Llama-2 knobs* (yours to run; in order of importance; only the last needs training decisions):
+1. **Success rule:** count right and wrong answers under each candidate rule on the calibration set (minutes, no training). Use the rule that gives ≥ 30 of each per group.
+2. **Signal check** (NB6 section 5, comes with the attribution run): stability and overlap with AttrSize for "differ" and "underused". If ContrastLoRA overlaps AttrSize heavily on RAFT too, say so; it was the main finding on Pythia.
+3. **IG steps:** 5 vs 20 on ~20 prompts, compare the top modules (≥ 80% shared → 5 steps). Long prompts may need more steps than arithmetic did.
+4. **Learning rate:** the 3-rate sweep in §0.4 B (pilot set + training loss), one rate for every placement row.
+
+*Pythia on RAFT:* the gate only, for the poster (§0.4 B2). Pythia would give a second model with our recipe and EAP-IG already proven on it and ~10× cheaper attribution; the full rows run only if B is finished.
+
+*Calibration set and categories (suggestion).* Calibration questions are used only to label the base model's right and wrong answers and to find circuits; they are never trained on or scored. Draw them from HotpotQA's own training split (~90k questions), excluding the 128/25/test IDs, not from the 128 training examples. Categories can come from HotpotQA's built-in fields: `type` (bridge vs comparison) to start, adding `level` (easy/medium/hard) only if each category still gets ≥ 30 right and ≥ 30 wrong per answer-length group. Other options: answer type (yes/no, entity, number). Size: at a success rate p, each group needs about 30 / p questions (e.g. ~150 at 20%, ~750 at 4%), so pick the success rule first, then size the set using the per-prompt time from R2.
+
+*Suggested skeleton for the RAFT evaluation notebook* (one place for every run, so the comparisons don't get mixed up):
+| Section | Contents |
+|---|---|
+| 0. Fixed settings | Model, budget 4,194,304, learning rates (standard LoRA 2e-4; placement rows from the sweep), epochs, seed 423, the frozen ~1,000 test IDs (old 200 as a subset), decoding settings, metrics (exact match, token F1, parse rate). Nothing below changes these. |
+| 1. Methods table | One row per method: name, placement source (standard q/v, Random, CircuitLoRA, ContrastLoRA), update rule (LoRA or Martin's), manifest path, expected parameter count. Every later cell loops over this table; adding a method means adding a row. |
+| 2. Sanity checks | Each manifest loads in the harness; trainable parameters match the budget exactly; no test ID appears in training or calibration data; the test file's sha256 and `n` are the same for every run. |
+| 3. Baselines | Untuned (re-score), standard LoRA (retrain through the harness), full fine-tuning (re-score if the checkpoint exists, else the 200 only). The old 4.0 / 35.0 / 40.0 stay as the historical numbers on the 200. |
+| 4. Placement runs, plain LoRA | Learning-rate sweep, then Random ×3, CircuitLoRA, ContrastLoRA, AttrSize. |
+| 5. Update-method runs | ContrastLoRA + M (CircuitLoRA + M if time), once Martin's update is a harness option. |
+| 6. Evaluation | Every model on the same test questions with the same decoding; overall and per `type`; parse rate next to exact match. |
+| 7. Comparisons fixed in advance | The shared list (§0.4, top); primary ContrastLoRA − CircuitLoRA. Each with a paired bootstrap over the test questions (95% CI about ±3.4 points at 1,000 questions, one seed). |
+| 8. Results | One table (method × metric) plus a row per run in `RAFT/results/raft/runs_raft.csv` (§0.4 B, Logging); W&B `raft/{model}/{placement}/{update}/s{seed}`. |
+| (optional) Pythia block | The same sections for Pythia-1.4B, after the gate above. |
+Rule: any tuning uses the 25-question pilot set, never the test questions.
+
+**Martin (update method).** *Done:* a Pythia test bed (6 categories, fixed train/validation/test sets, ~3 min per run) with every comparison row already measured (§0.2); the swap point: add your adapter to `UPDATE_METHODS` in `lib/lora.py` and `train.py` runs it with the same budget accounting, caching and W&B logging; circuit information you may use: per-module scores for every definition and mapping (`results/nb2_signal/step2.8_candidates/module_scores.csv`), the frozen placements and manifests (`results/nb4_final/step4.2_freeze/`), the success and failure circuits (recomputed with `scoring.circuits` from the per-problem scores in `big/scores/nb2_signal_calib_ig5/` on Drive; `big/circuits/nb4/` holds CircuitLoRA's before/after circuits). *You decide:* the update rule and how circuit information enters it (e.g. ranks proportional to module scores, per-head adapters, initialization from circuit directions); its name; how its parameters are counted so it matches the budget.
+
+### 0.6 Schedule and fallback
+| When | Ethan | Jaden | Martin |
+|---|---|---|---|
+| Nov 30 | R1, R2, R4, then handoff notes | Harness fix; test set + eval timing; standard LoRA, lr sweep, Random, CircuitLoRA; calibration set | Update rule in `lora.py`; first Pythia runs |
+| Dec 1 | Pythia poster panels; support; merge the poster table (night) | NB6 attribution → ContrastLoRA, AttrSize; B2 gate | Pythia "+ M" runs; M as a harness option by noon |
+| Dec 1 night | **Results freeze** | ContrastLoRA + M on RAFT if ready | |
+| Dec 2 | Poster | Poster | Poster |
+
+**Fallback (decided in advance, graded, D71):** the poster shows the Pythia results (complete) and every RAFT row finished at the freeze, with its CI; rows not finished are listed as "in progress".
+
+**Cut (D70):** Notebook 5 (Llama-2 arithmetic). Where its parts went: the Llama-2 arithmetic data and signal check are dropped (no room for placement on Llama arithmetic, D64); choosing the success rule moves to Jaden on HotpotQA (§0.5); the first real Llama-2 EAP-IG run is R2. What is lost: a clean check, on arithmetic, that the success/failure signal looks the same on Llama-2 as on Pythia; that question is now answered on RAFT itself. Also cut: the exploratory re-analyses (a size-relative "differ" score, more shuffles for the null); mixed-rank runs on RAFT; extra seeds.
+
+---
+
 ## 1. What we are testing
 
 **The idea.** LoRA adds small trainable adapters to a frozen model. *Where* those adapters go (their *placement*) is a choice. CircuitLoRA chooses placement by fine-tuning the model once, finding the model's *circuit* (the small set of internal connections that does the task) before and after that fine-tune, and putting extra adapter capacity in the layers whose connections changed most.
@@ -25,9 +268,9 @@
 **The plan in three stages.**
 1. **Pythia-1.4B.** Develop ContrastLoRA on arithmetic and compare it with CircuitLoRA on CircuitLoRA's own model and tasks. This is **main evaluation 1**. Pythia is cheap (~5 min per training run), and our CircuitLoRA replication was done on it.
 2. **Llama-2-7B arithmetic.** Check that the method still works on the model RAFT uses. Only a few choices that depend on the model are re-made; everything else is carried over unchanged.
-3. **Llama-2-7B on RAFT (HotpotQA).** This is **main evaluation 2**, owned by the RAFT collaborator. We provide the ContrastLoRA pipeline: the library, Llama-2 EAP-IG (tested in stage 2), a notebook skeleton and the frozen recipe.
+3. **Llama-2-7B on RAFT (HotpotQA).** This is **main evaluation 2**, owned by Jaden. We provide the ContrastLoRA pipeline: the library, Llama-2 EAP-IG (checked on HotpotQA prompts in R2, since stage 2 was dropped), a notebook skeleton and the frozen recipe.
 
-**Who else depends on this work.** A second collaborator is working out *how* to update the chosen locations (the update method). That work takes our placements as its input. Every experiment in this roadmap uses plain LoRA, so the two lines of work stay separate until they are combined. What we hand over:
+**Who else depends on this work.** Martin is working out *how* to update the chosen locations (an update method other than plain LoRA, possibly using circuit information); Jaden integrates circuit-guided placement into RAFT (§0.1). That work takes our placements as its input. Every experiment in this roadmap uses plain LoRA, so the two lines of work stay separate until they are combined. What we hand over:
 - **After Notebook 2:** every candidate module set at each budget, plus the module scores (in case the update method uses them, e.g. to set ranks).
 - **After Notebook 3:** the frozen ContrastLoRA sets: the ones Notebook 4 trains.
 - **Anytime:** `lora.py` and `train.py`, written so that another update method can replace plain LoRA without other changes.
@@ -441,6 +684,8 @@ Yes: I write this code. **Rule: wherever the CircuitLoRA authors (repo `Xu0615/F
 
 ## 8. Notebook 5: Does it carry over to Llama-2? *(~8–10 A100-hours; overnight)*
 
+> **Dropped (D70, 2026-11-30).** NB1 found no Llama-2 arithmetic gap (Path B, D64), and with the poster due 2026-12-02 the Llama-2 arithmetic steps add nothing to it. The one piece RAFT needs, a working Llama-2 EAP-IG, is checked directly on HotpotQA prompts (§0.3, R2). Kept below as the record of the plan.
+
 **What this notebook answers.** Does the recipe frozen on Pythia still work on Llama-2-7B, the model RAFT uses? It also builds and tests the Llama-2 EAP-IG that Notebook 6 needs for RAFT.
 
 **What is re-made on Llama-2, and why.** A few choices depend on the model or on how answers are scored:
@@ -497,7 +742,7 @@ Everything else (unit, edge-to-module rule, null on/off, category structure, bud
 
 ## 9. Notebook 6: ContrastLoRA on RAFT (skeleton for the RAFT collaborator)
 
-**Owner:** the RAFT collaborator. **Our part:** a skeleton notebook whose sections call the same library functions as Notebooks 2 and 5, plus the frozen recipe (step 5.8) and the Llama-2 EAP-IG tested in Notebook 5. On RAFT, the comparison with CircuitLoRA and the RAFT baselines runs in the RAFT pipeline.
+**Owner:** Jaden (§0.5 lists what is done for him and what he decides). **Our part:** a skeleton notebook whose sections call the same library functions as Notebooks 2 and 5, plus the frozen recipe (step 5.8) and the Llama-2 EAP-IG tested in Notebook 5. On RAFT, the comparison with CircuitLoRA and the RAFT baselines runs in the RAFT pipeline.
 
 **Sections in the skeleton (each with TODOs and the decision rule written in):**
 1. **Load the calibration file:** HotpotQA *training* questions, none from the 128 training / 25 pilot / 200 test questions; one row each with `id, prompt, answer, category`. The category split is the collaborator's.
@@ -542,7 +787,7 @@ All estimates are A100-hours. Notebooks apply their own decision rules and stop 
 - Headline: ContrastLoRA vs CircuitLoRA on arithmetic. On RAFT: vs CircuitLoRA and the team's RAFT baselines, run in the RAFT pipeline (outside our scope).
 - After the outside review: Sequence and LCM merged into one category each (24 candidates); CircuitLoRA always uses its own recipe and unit (whole layers); rank 32 and budgets in layers' worth on both models; Llama-2 stores per-problem scores for circuit edges only; the step 1.3 ceiling is the better of full fine-tuning and rank-32 LoRA; 6 seeds for seed noise in step 3.2; plus the smaller fixes listed in `DESIGN_LOG.md` (D52).
 
-**Still open (team, later):**
+**Still open (team, later):** *(as of 2026-11-30 these are assigned in §0.5: module space, calibration file and success rule → Jaden; the update-method interface → Martin, via `UPDATE_METHODS` in `lib/lora.py`)*
 - ~~**Llama-2 with only 1–2 gap categories.**~~ **Settled 2026-11-29 (D64):** NB1 found no Llama-2 gap after the D63 retune; stage 2 is Path B (RAFT only).
 - RAFT module space: all 7 module types, or `q_proj`/`v_proj` only.
 - The RAFT calibration file: a handoff note plus the data file(s), format agreed with your collaborator when Notebook 6 is close.

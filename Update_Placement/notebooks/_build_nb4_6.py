@@ -40,6 +40,7 @@ REMOTE_ROOT = os.environ.get('CONTRASTLORA_ROOT')   # any other GPU host (RunPod
 FULL = IN_COLAB or bool(REMOTE_ROOT)                # full-size runs; otherwise a local smoke test
 if FULL:
     assert sys.version_info[:2] == (3, 13), f'Python {sys.version.split()[0]}; the pins (numpy==2.5.5) need 3.13 (Colab: Runtime version Latest; elsewhere: remote_setup.sh kernel)'
+    os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')   # less fragmentation (Llama EAP-IG, R2); before the first torch import
     import torch
     _gpu = torch.cuda.get_device_properties(0) if torch.cuda.is_available() else None
     print('GPU:', _gpu.name if _gpu else None, f'{_gpu.total_memory / 2**30:.0f} GiB' if _gpu else '')
@@ -582,8 +583,70 @@ NB4 = [
              summary={} if h is None else {"headline_diff": h["diff"], "headline_ci_low": h["ci_low"],
                                            "headline_ci_high": h["ci_high"]})
     '''),
+
+    md("""
+    ## Step 4.7: Module-level analysis *(added after the frozen recipe, D70)*
+    **An analysis added after Notebook 4's frozen recipe; it does not change the headline or any step above.** At the
+    layer unit ContrastLoRA and AttrSize chose the same medium set, so their comparison was empty. Here ContrastLoRA
+    ("differ" and "underused") and AttrSize are trained as **module** sets (Notebook 2's `...|half|module|<budget>`)
+    at medium and large (at small, "differ" and AttrSize pick the same modules), 3 seeds, step 4.3's protocol and
+    learning rates. Reported: mean ± sd; ContrastLoRA(differ, module) − AttrSize(module) and module "differ" − NB4's
+    layer "differ" (`contrast`, step 4.3) with the paired bootstrap CI and per-seed differences; and the recommended
+    unit for RAFT (D70): the unit with the higher medium mean, modules if within 1.5 points."""),
+    code(r'''
+    S47 = sdir("4.7", "modules")
+    SETS47 = {}
+    for b in ["medium", "large"]:   # D70: small excluded (differ and AttrSize module sets identical there)
+        SETS47[f"contrast_module/{b}"] = find_set("contrast", "module", b, "differ", "half")
+        SETS47[f"underused_module/{b}"] = find_set("contrast", "module", b, "underused", "half")
+        SETS47[f"attrsize_module/{b}"] = find_set("attrsize", "module", b, rule="half")
+    print(pd.DataFrame([{"set": k, "id": set_id(p), "n_modules": len(p), "layers": layers_of(p)}
+                        for k, p in SETS47.items()]).to_string(index=False))
+
+    ROWS_47, done47 = [], {}   # as step 4.3: an identical set (same budget, seed) is trained once and reused
+    for b in ["medium", "large"]:
+        for s in SEEDS:
+            for m in ["contrast_module", "underused_module", "attrsize_module"]:
+                sig_ = (b, s, frozenset(SETS47[f"{m}/{b}"].items()))
+                if sig_ in done47:
+                    ROWS_47.append(dict(done47[sig_], method=m, reused_from=done47[sig_]["method"]))
+                else:
+                    done47[sig_] = run_cfg("4.7_modules", m, SETS47[f"{m}/{b}"], LR_PER_BUDGET[b], s, b)
+                    ROWS_47.append(done47[sig_])
+
+    # module runs + NB4's layer "differ" runs (step 4.3, method "contrast") under one step label, so compare() pairs them
+    runs47 = pd.DataFrame(ROWS_47 + [r for r in ROWS_43 if r["method"] == "contrast" and r["budget"] in ("medium", "large")])
+    runs47["step"] = "4.7_modules"
+    t47 = summarize(runs47)
+    t47.to_csv(f"{S47}/summary.csv", index=False)
+    print("(contrast = NB4's layer 'differ', step 4.3)\n" + t47.to_string(index=False))
+
+    cmp47 = {}
+    for b in ["medium", "large"]:
+        for name, m1, m2, p1, p2 in [("differ_module_minus_attrsize_module", "contrast_module", "attrsize_module",
+                                      SETS47[f"contrast_module/{b}"], SETS47[f"attrsize_module/{b}"]),
+                                     ("differ_module_minus_differ_layer", "contrast_module", "contrast",
+                                      SETS47[f"contrast_module/{b}"], SETS[f"contrast/{b}"])]:
+            c = "same set" if p1 == p2 else compare(runs47, m1, m2, b, "4.7_modules", TEST_DF)
+            cmp47[f"{name}/{b}"] = c
+            print(f"{name} @ {b}: " + (c if isinstance(c, str) else "predictions unavailable" if c is None else
+                  f"{c['diff']:+.2f} points, {c['ci_level']}% CI [{c['ci_low']:+.2f}, {c['ci_high']:+.2f}]; "
+                  f"per-seed {[round(x, 2) for x in c['per_seed_diff']]}"))
+    json.dump(cmp47, open(f"{S47}/comparisons.json", "w"), indent=1)
+
+    med = t47[t47.budget == "medium"].set_index("method")["acc_mean"]
+    mod_mean, lay_mean = float(med["contrast_module"]), float(med["contrast"])
+    unit47 = "module" if mod_mean >= lay_mean - 1.5 else "layer"   # D70: higher medium mean, modules if within 1.5
+    print(f"recommended unit for RAFT: {unit47} (medium: module 'differ' {mod_mean:.2f} vs layer 'differ' {lay_mean:.2f})")
+    D.decide("module_analysis", {"recommended_unit": unit47, "medium_module_differ": mod_mean,
+                                 "medium_layer_differ": lay_mean, "comparisons": cmp47},
+             f"step 4.7 (added after the frozen recipe, D70; headline unchanged): module 'differ' {mod_mean:.2f} vs "
+             f"layer 'differ' {lay_mean:.2f} at medium on test; rule: higher medium mean, modules if within 1.5", nb=NB)
+    log_step("4.7", "modules", tables={"summary": t47}, summary={"recommended_unit": unit47})
+    '''),
     *summary_cells("nb4", '[f"{OUT}/results_arith.csv", f"{OUT}/step4.2_freeze/sets.json", '
-                          'f"{OUT}/step4.6_report/headline.json", f"{OUT}/step4.6_report/per_category.csv"]'),
+                          'f"{OUT}/step4.6_report/headline.json", f"{OUT}/step4.6_report/per_category.csv", '
+                          'f"{OUT}/step4.7_modules/summary.csv", f"{OUT}/step4.7_modules/comparisons.json"]'),
 ]
 
 
@@ -1320,50 +1383,213 @@ NB6 = [
     md("""
     # Notebook 6: ContrastLoRA on RAFT (skeleton for the RAFT collaborator)
     *ROADMAP §9.* **Owner: the RAFT collaborator.** This skeleton calls the same library functions as Notebooks 2 and 5,
-    with the frozen recipe from step 5.8 (`outputs/nb5_llama/raft_recipe.json`) and the Llama-2 EAP-IG tested in
-    Notebook 5. It ends with module manifests for `RAFT/raft_circuitlora_train_eval.py`; the comparison with
+    with Pythia's frozen recipe from Notebook 3 (path B; Notebook 5 is dropped, D70) and the Llama-2 EAP-IG checked
+    on real HotpotQA prompts in R2 below. It ends with module manifests for `RAFT/raft_circuitlora_train_eval.py`; the comparison with
     CircuitLoRA and the RAFT baselines runs in the RAFT pipeline. Cells marked **TODO** need your data or a team
     decision; each section states its decision rule. Problem tables follow plan contract 1.1
     (`id, category, prompt, answer, target, group, corrupt_prompt, success`)."""),
     code(SETUP),
+
+    md("""
+    ## R2: Llama-2 EAP-IG check on real HotpotQA prompts *(stand-alone; ROADMAP §0.3, D70)*
+    Runs right after the setup cell; needs no other section, no NB5 output and no calibration file. It takes the
+    longest few real RAFT-format prompts from `RAFT/calibration/raft_calibration_train32.json` (pushed to Drive by
+    `sync.sh push`) and runs the same library calls section 5 uses on the full calibration set: `load_hooked`
+    (bf16 weights upcast to fp32, as `ATTR_DTYPE` for section 5, D57; if fp32 runs out of memory, `oom_float32` and
+    its peak are recorded and the same checks are retried once in bf16; `dtype_passed` says which ran), `per_problem_scores` (log p of the teacher-forced
+    multi-token answer, BOS as the HF tokenizer adds it; cell and |share| sums) into a temp folder, AttrSize from the
+    |share| sums, circuits from the cell sums, faithfulness on 1 prompt, `subset_scores` (circuit edges only, fp16 ×
+    `SHARE_SCALE`), `load_scores` and the edge-to-module matrix ("half"). IG steps and circuit fraction are the
+    library defaults (5 / 0.05), the same values the config sets for section 5. Reports peak GPU memory (or `oom`),
+    seconds and tokens per prompt, size on disk, whether scores are finite and non-zero, whether |shares| sum to 1,
+    and whether the stored scores match a float32 recomputation (finite, same signs). Locally (SMOKE) pythia-14m
+    stands in, so only the wiring is tested.
+
+    **Same inputs as NB6 (D75):** each prompt is rewritten to end at `Final answer:` with no evidence (Martin's
+    `to_attr_prompt`, as section 1), target " <answer>", corrupted with Martin's `gold_docs` rule (as section 3); the 3
+    longest prompts are used. Success labels alternate (circuits need both kinds). On out-of-memory the error message and
+    the failing line are recorded."""),
     code(r'''
-    # §0.1 Config: the recipe from NB5 step 5.8, and RAFT-side constants.
-    import hashlib, json, re, string, time
+    import ast, gc, json, re, shutil, time, traceback
+    import numpy as np, pandas as pd, torch
+    from lib import data
+    R2_MODEL = "meta-llama/Llama-2-7b-hf" if FULL else "EleutherAI/pythia-14m"   # SMOKE: wiring only
+    R2_N = 3
+    R2_DTYPE = "float32"   # = ATTR_DTYPE in the config (section 5): bf16 weights upcast to fp32 (D57); bf16 retried on OOM
+    R2_FILE = (f"{ROOT}/code/RAFT" if FULL else f"{UP}/../RAFT") + "/calibration/raft_calibration_train32.json"
+    R2_DIR = f"{ROOT}/big/r2_llama_check"
+    shutil.rmtree(R2_DIR, ignore_errors=True)
+
+    from transformers import AutoTokenizer
+    tk = AutoTokenizer.from_pretrained(R2_MODEL)
+    ntok = lambda s: len(tk(s, add_special_tokens=False)["input_ids"])
+    rows = pd.DataFrame(json.load(open(R2_FILE)))
+    rows["gold_titles"] = [ast.literal_eval(g) if isinstance(g, str) else list(g) for g in rows["gold_titles"]]
+    rows["prompt"] = [data.to_attr_prompt(h, d, q) for h, d, q, _ in map(data.split_prompt, rows["prompt"])]   # as section 1
+    rows["answer"] = rows["answer"].str.strip()
+    rows["target"] = " " + rows["answer"]
+    rows["n_tok"] = [ntok(p + t) for p, t in zip(rows["prompt"], rows["target"])]
+
+    def lib_ok(r, cp):   # the library's own check: same token count, target tokenized the same after both prompts
+        try:
+            attribution._target_ids(tk, r["prompt"], r["target"], cp)
+            return True
+        except AssertionError:
+            return False
+
+    cps = data.gold_docs_corruptions(tk, list(rows["prompt"]), list(rows["answer"]), list(rows["gold_titles"]), seed=0)   # as section 3
+    rows["corrupt_prompt"] = [cp if cp is not None and lib_ok(r, cp) else None for cp, (_, r) in zip(cps, rows.iterrows())]
+    probe = rows.dropna(subset=["corrupt_prompt"]).nlargest(R2_N, "n_tok").reset_index(drop=True)
+    probe = probe.assign(corrupt_answer="", category="hotpotqa", group="all", success=[i % 2 == 0 for i in range(len(probe))])
+    print(f"{rows['corrupt_prompt'].notna().sum()}/{len(rows)} prompts corruptible; using tokens {probe['n_tok'].tolist()}")
+    assert len(probe) >= 2, "R2 needs >= 2 corruptible prompts (circuits need a success and a failure): revise corrupt()"
+
+    report = {"model": R2_MODEL, "ig_steps": attribution.IG_STEPS, "circuit_frac": attribution.CIRCUIT_EDGE_FRAC,
+              "prompt_tokens": probe["n_tok"].tolist()}
+    for dt in [R2_DTYPE, "bfloat16"]:   # fp32 as section 5; once more in bf16 if fp32 runs out of memory
+        shutil.rmtree(R2_DIR, ignore_errors=True)
+        hooked, stage = None, "load"
+        if torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()   # fresh peak per dtype (includes the load)
+        try:
+            hooked = attribution.load_hooked(R2_MODEL, dtype=dt, weights_dtype="bfloat16")
+            attribution.ensure_eap()   # one-time clone on a fresh runtime, kept out of the timing
+            stage = "attribution"
+            t0 = time.time()
+            _, sums, abs_sums = attribution.per_problem_scores(hooked, probe, f"{R2_DIR}/circuit", ig_steps=attribution.IG_STEPS,
+                                                               tmp_dir=f"{R2_DIR}/full", cell_sums=True, abs_sums=True, batch_size=1)
+            sec = (time.time() - t0) / len(probe)
+            disk = lambda d: sum(os.path.getsize(f"{d}/{f}") for f in os.listdir(d) if f.startswith("chunk_")) / len(probe) / 2**20
+            S_full, edges, _ = attribution.load_scores(f"{R2_DIR}/full")
+            mb_full = disk(f"{R2_DIR}/full")
+            report[f"attribution_fit_{dt}"] = {"sec_per_prompt": round(sec, 1), "mb_per_prompt_full": round(mb_full, 4)}   # kept even if a check OOMs
+            stage = "checks"   # round trip, faithfulness: an OOM here means attribution itself fit in this dtype
+            from eap.graph import Graph   # float32 shares of the first prompt, recomputed, for the storage round trip
+            raw = attribution._raw_scores(hooked, Graph.from_model(hooked), probe.iloc[:1], attribution.IG_STEPS, batch_size=1)[0]
+            ref = raw / np.abs(raw).sum()
+            attr = scoring.attrsize_from_sums(abs_sums)
+            circ = scoring.circuits_from_means(scoring.means_from_sums(sums), attribution.CIRCUIT_EDGE_FRAC)
+            keep = np.unique(np.concatenate([v for c in circ.values() for v in c.values()]))
+            faith = scoring.faithfulness(hooked, probe.iloc[:1], circ["hotpotqa"]["success"], edges, batch_size=1)
+            attribution.subset_scores(f"{R2_DIR}/full", keep, f"{R2_DIR}/circuit")
+            S_c, edges_c, _ = attribution.load_scores(f"{R2_DIR}/circuit")
+            M = scoring.edge_module_matrix(edges_c, R2_MODEL, "half")
+            big = np.abs(ref) > 1e-6   # signs compared on shares > 1e-6 (tinier ones can flip with recomputation noise)
+            report |= {
+                "sec_per_prompt": round(sec, 1), "n_edges": len(edges), "n_circuit_edges": len(edges_c),
+                "mb_per_prompt_full": round(mb_full, 4), "mb_per_prompt_circuit": round(disk(f"{R2_DIR}/circuit"), 4),
+                "finite": bool(np.isfinite(S_full).all() and np.isfinite(raw).all()),
+                "nonzero_per_prompt": (np.abs(S_full) > 0).sum(1).tolist(),
+                "abs_share_sum_per_prompt": np.abs(S_full).sum(1).round(4).tolist(),   # should be ~1
+                "roundtrip_max_abs_err": float(np.abs(S_full[0] - ref).max()),
+                "roundtrip_same_sign_frac": float((np.sign(S_full[0][big]) == np.sign(ref[big])).mean()),
+                "subset_matches_full": bool(np.array_equal(S_c, S_full[:, keep])),
+                "attrsize_finite": bool(np.isfinite(attr).all() and len(attr) == len(edges)),
+                "edge_module_matrix_shape": list(M.shape), "edge_module_matrix_nnz": int(M.nnz),
+                "faithfulness_1prompt": float(faith),
+            }
+        except (torch.cuda.OutOfMemoryError, RuntimeError) as e:
+            if not isinstance(e, torch.cuda.OutOfMemoryError) and "out of memory" not in str(e).lower():
+                raise
+            report[f"oom_{dt}"] = True
+            report[f"oom_stage_{dt}"] = stage   # load / attribution / checks
+            report[f"oom_msg_{dt}"] = str(e)[:500]
+            report[f"oom_where_{dt}"] = [l.strip() for l in traceback.format_exc().splitlines() if l.strip().startswith("File")][-4:]
+        finally:
+            report[f"peak_gpu_gib_{dt}"] = round(torch.cuda.max_memory_allocated() / 2**30, 1) if torch.cuda.is_available() else None
+            del hooked
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        if not report.get(f"oom_{dt}"):
+            report["dtype_passed"] = dt
+            break
+    print(json.dumps(report, indent=1))
+    ok = ("dtype_passed" in report and report["finite"] and min(report["nonzero_per_prompt"]) > 0 and report["subset_matches_full"]
+          and np.allclose(report["abs_share_sum_per_prompt"], 1, atol=0.01) and report["roundtrip_same_sign_frac"] > 0.999
+          and report["attrsize_finite"] and report["edge_module_matrix_nnz"] > 0 and np.isfinite(report["faithfulness_1prompt"]))
+    print("R2 check:", "PASS" if ok else "FAIL (see report)")
+    os.makedirs(f"{ROOT}/outputs/nb6_raft", exist_ok=True)
+    json.dump(report | {"ok": bool(ok)}, open(f"{ROOT}/outputs/nb6_raft/r2_llama_check.json", "w"), indent=1)
+    '''),
+    code(r'''
+    # §0.1 Config: Pythia's frozen recipe (NB3), and RAFT-side constants. NB5 is dropped (D70): path B (ROADMAP §8),
+    # RAFT uses Pythia's frozen choices; the RAFT-side values are set here.
+    import ast, hashlib, json, re, string, time
+    from collections import Counter
     import numpy as np, pandas as pd, torch, wandb
     SMOKE = not FULL
-    NB, NB_DIR, FAMILY = "nb6", "nb6_raft", "llama"
-    RECIPE = json.load(open(f"{ROOT}/outputs/nb5_llama/raft_recipe.json"))   # step 5.8
-    MODEL_ID = RECIPE["model_id"]                       # Llama-2-7B
-    RAFT_BUDGET = RECIPE["budget_params"]               # step 5.8 / §9 section 6: 4.19M parameters
+    # R4 (ROADMAP §0.4 B2): "meta-llama/Llama-2-7b-hf" (§0.4 B) or "EleutherAI/pythia-1.4b-deduped" (Pythia on RAFT, after the gate)
+    MODEL_ID = "meta-llama/Llama-2-7b-hf"
+    if SMOKE:
+        MODEL_ID = "EleutherAI/pythia-14m"              # SMOKE: wiring only (as R2); runs the Pythia settings
+    FAMILY = "llama" if models.family(MODEL_ID) == "llama" else "pythia"
+    SUFFIX = "" if FAMILY == "llama" else "_pythia"     # Pythia outputs, scores and decisions never overwrite Llama's
+    NB, NB_DIR = "nb6", f"nb6_raft{SUFFIX}"
+    D.require("frozen_recipe", "signal_ok", "unit", "mapping", "use_null")
+    if "module_analysis" not in D.data:   # R1 sets the RAFT unit (D70); don't guess it
+        raise decisions.MissingDecision("NB4 step 4.7 (R1) has not run: decisions.json has no 'module_analysis' "
+                                        "(its 'recommended_unit' sets NB6's selection unit). Run NB4 step 4.7 first.")
+    _FR, _sig, _R1 = D["frozen_recipe"], D["signal_ok"], D["module_analysis"]
+    RANK = 32                                           # fixed by §0.4 B (Martin's manifests); stated in every manifest
+    RECIPE = {"model_id": MODEL_ID, "unit": _FR["unit"], "definition": _FR["definition"],
+              "mapping": _FR["mapping"], "use_null": _FR["use_null"], "circuit_frac": _FR["circuit_frac"],
+              "null_shuffles": 200, "min_per_group": 30, "attribution_dtype": "float32",   # fp32 for Llama-2 and Pythia
+              # Llama: 4,194,304 = standard LoRA (rank 8, q/v, 32 layers) = q/v in 8 layers at rank 32 (Martin's manifests).
+              # Pythia: one rank-32 layer, all 4 module types (1,048,576 on Pythia-1.4B, 0.07%; §0.4 B2).
+              "budget_params": 4_194_304 if FAMILY == "llama" else models.layer_cost(MODEL_ID, RANK),
+              "rank": RANK, "pythia_signal_ok": bool(_sig["ok"]) if isinstance(_sig, dict) else bool(_sig),
+              "llama_signal_ok": None, "negative_test": bool(_FR.get("negative_test", False)),
+              "source": "NB3 frozen_recipe (path B; NB5 dropped, D70)"}
+    # Success rule (section 4), TODO (Jaden): "f1" = token F1 >= F1_MIN; "exact" (too rare: 4% EM on Llama-2);
+    # "soft" = log p above the category median OR F1 >= 0.5: ~50/50 by construction (a relative, median split), so
+    # never use "soft" for the B2 Pythia gate (§0.4 B2: >= ~5% successes).
+    SUCCESS_RULE = "f1"
+    F1_MIN = 0.5            # TODO (Jaden): token F1 threshold for "f1"
+    IG_STEPS = 5            # TODO (Jaden): Pythia's 5 steps (step 2.4); NB5's 5-vs-20 check on Llama-2 was dropped (D70), unchecked
+    RAFT_BUDGET = RECIPE["budget_params"]               # §9 section 6
     RAFT_DROPOUT = 0.05                                 # §9 section 7: RAFT's reference LoRA dropout, same for every method (D56)
-    RANK = RECIPE["rank"]                               # TODO (team): RAFT rank; the harness defaults to rank 8
-    MODULE_SPACE = "all"                                # TODO (team, §11 open): "all" 7 module types, or "qv" (q_proj/v_proj only)
-    MIN_PER_GROUP = RECIPE["min_per_group"]             # §9 section 4: >= 30 successes and >= 30 failures per category
+    # TODO (team): "qv" is the team choice for Llama (§0.4 B): the module space of Martin's CircuitLoRA/Random manifests
+    # and of the rank-8 q/v LoRA baseline. Pythia has fused attention (no q/v): all 4 module types (§0.4 B2).
+    MODULE_SPACE = "qv" if FAMILY == "llama" else "all"
+    MAX_CONTEXT = 4096 if FAMILY == "llama" else 2048   # Llama-2 / Pythia context (tokens)
+    MAX_NEW_TOKENS = 32                                 # section 4: TODO max answer length
+    MIN_PER_GROUP = 3 if SMOKE else RECIPE["min_per_group"]   # §9 section 4: >= 30 successes and >= 30 failures per category
     CORRUPTION_MIN_OK = 0.90                            # §9 section 3: keep the first rule that works for >= 90% of questions
-    LONG_CONTEXT_N = 3                                  # §9 section 2: 3 real prompts
-    ATTR_DTYPE = RECIPE["attribution_dtype"]            # §9 section 2: switch to "bfloat16" if fp32 does not fit
+    _R2 = f"{ROOT}/outputs/nb6_raft/r2_llama_check.json"
+    ATTR_DTYPE = ((json.load(open(_R2)).get("dtype_passed") or "bfloat16") if os.path.exists(_R2) else "bfloat16") \
+        if FAMILY == "llama" and FULL else "float32"     # Llama: the dtype R2 found to fit (D75); Pythia: fp32 as NB2
     NULL_N = RECIPE.get("null_shuffles", 200)           # step 2.6 (bootstrap resamples: lib.scoring defaults, step 2.7)
     STABILITY_MIN, ATTRSIZE_OVERLAP_MAX = 0.5, 0.7      # step 2.7 guides
-    FAITH_N = 50                                        # step 2.5 / 5.4: problems per circuit for faithfulness (cost)
-    RANDOM_SEED = 6000
-    CALIB_FILE = f"{ROOT}/raft/calibration.csv"         # TODO: HotpotQA *training* questions: id, prompt, answer, category
-    EXCLUDE_FILES = [f"{ROOT}/raft/train128_ids.json", f"{ROOT}/raft/pilot25_ids.json", f"{ROOT}/raft/test200_ids.json"]  # TODO
+    FAITH_N = 4 if SMOKE else 50                        # step 2.5: problems per circuit for faithfulness (cost)
+    ATTR_PER_CLASS = 5 if SMOKE else 40                 # D77: attribute <= 40 successes + <= 40 failures per cell (~50 s/prompt)
+    RANDOM_SEEDS = [6000, 6001, 6002]                   # 3 matched Random sets (§0.4 B: random placements vary)
+    # Calibration questions (TODO Jaden): JSON (a list of rows, like RAFT/calibration/raft_calibration_train32.json) or CSV,
+    # with id, prompt (the RAFT prompt, ending in "Evidence:\n"), answer, gold_titles (a list; a stringified list in CSV is
+    # parsed) and category (HotpotQA's `type`, bridge/comparison; Jaden re-pulls it). HotpotQA *training* questions only.
+    CALIB_FILE = f"{ROOT}/raft/calibration.json"
+    RAFT_DIR = f"{ROOT}/code/RAFT" if FULL else f"{UP}/../RAFT"   # pushed to Drive by sync.sh push
+    # 128 training / 25 pilot / 200 test IDs (from RAFT/results/raft/lora_run_config_and_provenance.json and
+    # expanded_eval_200_v1.manifest.json). TODO (Jaden): when the expanded ~1,000-question test set exists (the old 200
+    # kept as a subset, same selection rule, HotpotQA validation), add its ID file to exclude_ids/ (picked up automatically).
+    import glob
+    EXCLUDE_FILES = sorted(glob.glob(f"{RAFT_DIR}/calibration/exclude_ids/*.json"))   # every ID list in that folder
+    assert {os.path.basename(p) for p in EXCLUDE_FILES} >= {"train128_ids.json", "pilot25_ids.json", "test200_ids.json"}, EXCLUDE_FILES
     OUT = f"{ROOT}/outputs/{NB_DIR}"
-    SCORES_DIR = f"{ROOT}/big/scores/raft_calib"
+    SCORES_DIR = f"{ROOT}/big/scores/raft_calib{SUFFIX}"
     TMP_SCORES = f"{ROOT}/big/tmp_scores"               # full-graph scores on Drive (resume after a disconnect)
     os.makedirs(OUT, exist_ok=True)
     print(json.dumps(RECIPE, indent=1))
     '''),
     code(r'''
-    # §0.2 Prerequisites
-    D.require("llama.success_def", "llama.ig_steps", "llama.raft_recipe", "unit", "mapping", "use_null")
+    # §0.2 Prerequisites (decisions.json keys: checked at the top of the config cell)
     MAPPING, USE_NULL, DEFINITION = RECIPE["mapping"], RECIPE["use_null"], RECIPE["definition"]
-    SUCCESS_RULE, IG_STEPS = RECIPE["success_rule"]["rule"], RECIPE["ig_steps"]
-    # 4.19M is not a whole number of Llama-2 layers: at the RAFT budget selection is always per module (step 5.8).
-    UNIT = RECIPE.get("raft_unit", "module")
-    UNIT_REASON = RECIPE.get("raft_unit_reason", "RAFT budget is not a whole number of Llama-2 layers")
-    print(f"selection unit at the RAFT budget: {UNIT} (NB3 froze {RECIPE['unit']}): {UNIT_REASON}")
+    UNIT = _R1["recommended_unit"]   # R1, NB4 step 4.7 (D70)
+    UNIT_REASON = (f"NB4 step 4.7 (R1): module 'differ' {_R1['medium_module_differ']:.2f} vs layer 'differ' "
+                   f"{_R1['medium_layer_differ']:.2f} at medium; modules if within 1.5")
+    print(f"selection unit on RAFT: {UNIT} (NB3 froze {RECIPE['unit']}): {UNIT_REASON}")
     ALLOWED = None if MODULE_SPACE == "all" else {"q", "v"}
+    SPACE = [m for m in models.adapter_modules(MODEL_ID) if ALLOWED is None or m.kind in ALLOWED]
 
     def log_section(n, slug, tables=None, summary=None):
         run = train.wb_init(group=NB_DIR, job_type=f"section{n}_{slug}", name=f"{NB}-{n}-{slug}", tags=[FAMILY, slug], reinit="finish_previous")
@@ -1376,22 +1602,35 @@ NB6 = [
 
     md("""
     ## 1. Load the calibration file
-    HotpotQA **training** questions only, none of them among the 128 training / 25 pilot / 200 test questions; one row
-    each with `id, prompt, answer, category` (the category split is yours). We add `target = " " + answer` and the
-    answer-size `group` (here: split at the category's median answer token length; **TODO** if you prefer another split)."""),
+    HotpotQA **training** questions only, none of them among the 128 training / 25 pilot / 200 test questions (ID lists
+    in `RAFT/calibration/exclude_ids/`); JSON or CSV, one row each with `id, prompt, answer, gold_titles, category`
+    (`category` = HotpotQA's `type`; the category split is yours). Each RAFT prompt is rewritten into Martin's
+    attribution format (`to_attr_prompt`: documents + question + `Final answer:`, no evidence), so the next tokens are
+    the answer; `target = " " + answer`. We add the answer-size `group` (here: split at the category's median answer
+    token length; **TODO** if you prefer another split) and check that every prompt fits the model's context."""),
     code(r'''
-    calib = pd.read_csv(CALIB_FILE, dtype=str, keep_default_na=False)   # TODO: provide the file
+    calib = (pd.DataFrame(json.load(open(CALIB_FILE))) if CALIB_FILE.endswith(".json")   # TODO: provide the file
+             else pd.read_csv(CALIB_FILE, dtype=str, keep_default_na=False))
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(MODEL_ID)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    assert {"id", "prompt", "answer", "category"} <= set(calib.columns), calib.columns
+    assert {"id", "prompt", "answer", "gold_titles", "category"} <= set(calib.columns), calib.columns
+    calib["id"] = calib["id"].astype(str)
+    calib["gold_titles"] = [ast.literal_eval(g) if isinstance(g, str) else list(g) for g in calib["gold_titles"]]
     missing = [p for p in EXCLUDE_FILES if not os.path.exists(p)]
     assert not missing, f"id lists needed to keep training/pilot/test questions out of calibration are missing: {missing}"
     excluded = set().union(*[set(json.load(open(p))) for p in EXCLUDE_FILES])   # TODO: id lists
-    assert not (set(calib["id"]) & excluded), "calibration contains training/pilot/test questions"
-    calib["prompt"] = calib["prompt"].str.rstrip()
+    n0 = len(calib)
+    calib = calib[~calib["id"].isin(excluded)].reset_index(drop=True)   # never calibrate on training/pilot/test questions
+    print(f"dropped {n0 - len(calib)} training/pilot/test questions from calibration; {len(calib)} left")
+    parts = [data.split_prompt(p) for p in calib["prompt"]]   # Martin's format (lib/data.py, from commit 6f5cae2)
+    assert all(e.startswith("Evidence:") for *_, e in parts), "expected RAFT prompts ending in 'Evidence:'"
+    calib["prompt"] = [data.to_attr_prompt(h, d, q) for h, d, q, _ in parts]   # ... Question: Q\nFinal answer:
     calib["target"] = " " + calib["answer"].str.strip()
+    n_ctx = [len(tok(p)["input_ids"]) + MAX_NEW_TOKENS for p in calib["prompt"]]   # prompt + section 4's generation
+    assert max(n_ctx) <= MAX_CONTEXT, f"{sum(n > MAX_CONTEXT for n in n_ctx)} prompts exceed {MODEL_ID}'s {MAX_CONTEXT} tokens"
+    print(f"prompt tokens + {MAX_NEW_TOKENS}: max {max(n_ctx)} (context {MAX_CONTEXT})")
     calib["n_answer_tokens"] = [len(evaluate.target_ids(tok, p, t)[1]) for p, t in zip(calib["prompt"], calib["target"])]
     med = calib.groupby("category")["n_answer_tokens"].transform("median")
     calib["group"] = np.where(calib["n_answer_tokens"] <= med, "small", "large")   # TODO: your group split
@@ -1400,63 +1639,67 @@ NB6 = [
     '''),
 
     md("""
-    ## 2. Long-context check
-    EAP-IG memory and time on 3 real prompts (up to 1,024 tokens vs ~30 for arithmetic). **If it doesn't fit:** set
-    `ATTR_DTYPE = "bfloat16"` instead of fp32; per-problem scores are already stored for circuit edges only (as in
-    step 5.4); or shorten distractor documents in **calibration prompts only**. The check uses a placeholder
-    corruption (the clean prompt itself), which measures cost only: its shares are undefined (0/0) and are discarded."""),
+    ## 2. Load the model for attribution
+    Memory and time on real prompts are checked in R2 (top of this notebook); here the model is loaded for section 5
+    and R2's seconds per prompt give a rough time estimate for the calibration file. **If R2 ran out of memory:**
+    shorten distractor documents in **calibration prompts only** (scores are already stored for circuit edges only)."""),
     code(r'''
-    probe = calib.assign(n_tok=calib["prompt"].map(lambda p: len(tok(p)["input_ids"]))).nlargest(LONG_CONTEXT_N, "n_tok")
-    probe = probe.assign(corrupt_prompt=probe["prompt"], corrupt_answer=probe["answer"])   # placeholder corruption
-    hooked = attribution.load_hooked(MODEL_ID, dtype=ATTR_DTYPE, weights_dtype="bfloat16")   # RAFT's bf16 weights (D57)
-    if torch.cuda.is_available():
-        torch.cuda.reset_peak_memory_stats()
-    t0 = time.time()
-    with np.errstate(invalid="ignore", divide="ignore"):
-        attribution.per_problem_scores(hooked, probe, f"{TMP_SCORES}/long_context", ig_steps=IG_STEPS, batch_size=1)
-    sec = (time.time() - t0) / len(probe)
-    peak = torch.cuda.max_memory_allocated() / 2**30 if torch.cuda.is_available() else float("nan")
-    import shutil; shutil.rmtree(f"{TMP_SCORES}/long_context", ignore_errors=True)
-    print(f"prompt tokens {probe['n_tok'].tolist()}: {sec:.1f} s/problem, peak GPU {peak:.1f} GiB; "
-          f"estimated {sec * len(calib) / 3600:.1f} h for {len(calib)} problems")
-    log_section(2, "long_context", summary={"sec_per_problem": sec, "peak_gib": peak, "dtype": ATTR_DTYPE})
+    hooked = attribution.load_hooked(MODEL_ID, dtype=ATTR_DTYPE, weights_dtype="bfloat16")   # Llama: RAFT's bf16 weights (D57); Pythia: fp32
+    R2_PATH = f"{ROOT}/outputs/nb6_raft/r2_llama_check.json"   # R2 is a Llama-2 check
+    R2 = json.load(open(R2_PATH)) if FAMILY == "llama" and os.path.exists(R2_PATH) else {}
+    if R2.get("sec_per_prompt"):
+        print(f"estimated {R2['sec_per_prompt'] * len(calib) / 3600:.1f} h for {len(calib)} problems (R2: {R2['sec_per_prompt']} s/prompt)")
     '''),
 
     md("""
     ## 3. Corruption rule for HotpotQA
-    Candidates, in order: **(a)** replace the answer's mention in the gold paragraph with a different entity of the same
-    token length; **(b)** swap a gold paragraph for a distractor of the same token length. A corruption must keep the
-    prompt's token count and change the answer. **Keep the first rule that works for ≥ 90% of questions**; questions
-    it fails on are dropped."""),
+    Candidates, in order: **(a) gold_docs** (Martin's rule, the one his CircuitLoRA circuits use, so both methods
+    use the same clean/corrupted pairs): each gold document's text is replaced by distractor text of the same token
+    length (`data.gold_docs_corruptions`, ported from `RAFT/circuit_analysis/raft_circuitlora_eap.ipynb` cell 4,
+    commit 6f5cae2); titles and the answer stay the same, so the pair asks "has the evidence" vs "doesn't".
+    **(b) entity**: every whole-word mention of the answer replaced by another calibration answer of the same token
+    length. A corruption must pass the library's own check (`attribution._target_ids`): the same prompt token count,
+    and the target tokenized identically after both prompts. The corrupted answer is not needed (the log-prob metric
+    teacher-forces the correct target on both runs), so it is left empty. **Keep the first rule that works for ≥ 90%
+    of questions**; questions it fails on are dropped."""),
     code(r'''
     def n_tok(text):
         return len(tok(text, add_special_tokens=False)["input_ids"])
 
+    def lib_ok(row, cp):   # the library's check: same token count, target tokenized the same after both prompts
+        try:
+            attribution._target_ids(tok, row["prompt"], row["target"], cp)
+            return True
+        except AssertionError:
+            return False
+
     POOL_ANSWERS = list(dict.fromkeys(calib["answer"].str.strip()))
 
     def corrupt_entity(row):
-        """(a) Replace every mention of the answer with another calibration answer of the same token length (in context).
+        """(b) Replace every whole-word mention of the answer with another calibration answer of the same token length.
         TODO: restrict to the gold paragraph and to entities of the same type if your prompts make that possible."""
         ans = row["answer"].strip()
-        if ans not in row["prompt"]:
+        pat = rf"\b{re.escape(ans)}\b"
+        if not re.search(pat, row["prompt"]):
             return None
-        n, t = n_tok(row["prompt"]), evaluate.target_ids(tok, row["prompt"], row["target"])[1]
         rng = np.random.default_rng(int(hashlib.sha1(row["id"].encode()).hexdigest()[:8], 16))
         for other in rng.permutation(POOL_ANSWERS):
             if other != ans and n_tok(other) == n_tok(ans):
-                cp = row["prompt"].replace(ans, other)
-                if n_tok(cp) == n and evaluate.target_ids(tok, cp, row["target"])[1] == t:   # target tokenizes the same
+                cp = re.sub(pat, lambda _: other, row["prompt"])
+                if lib_ok(row, cp):
                     return cp, other
         return None
 
-    def corrupt_swap_paragraph(row):
-        """(b) Swap a gold paragraph for a same-length distractor. TODO: depends on your prompt layout
-        (how gold and distractor paragraphs are delimited); return (corrupt_prompt, corrupt_answer) or None."""
-        return None
+    def rule_gold_docs(df):
+        cps = data.gold_docs_corruptions(tok, list(df["prompt"]), list(df["answer"]), list(df["gold_titles"]), seed=0)
+        return [(cp, "") if cp is not None and lib_ok(r, cp) else None for cp, (_, r) in zip(cps, df.iterrows())]
+
+    def rule_entity(df):
+        return [corrupt_entity(r) for _, r in df.iterrows()]
 
     corr_report = []
-    for name, fn in (("entity", corrupt_entity), ("swap_paragraph", corrupt_swap_paragraph)):
-        res = [fn(r) for _, r in calib.iterrows()]
+    for name, fn in (("gold_docs", rule_gold_docs), ("entity", rule_entity)):
+        res = fn(calib)
         ok = np.mean([x is not None for x in res])
         corr_report.append({"rule": name, "ok_frac": ok})
         print(f"{name}: works for {100 * ok:.1f}% of questions")
@@ -1474,21 +1717,33 @@ NB6 = [
 
     md("""
     ## 4. Success labels
-    The rule from step 5.2 (`RECIPE["success_rule"]`). **Exact match** here is HotpotQA's normalized exact match.
-    The **soft** rule's first half carries over unchanged (the correct answer's log-probability above its category's
-    median); its second half ("at least half the answer's digits right") has no text analogue, so token-F1 ≥ 0.5 is
-    used as a stand-in (**TODO**: confirm). Every category needs ≥ 30 successes and ≥ 30 failures in each group;
-    otherwise merge categories or add questions. Predictions and log-probabilities are saved to
+    The base model answers each attribution prompt greedily (it ends at `Final answer:`; `evaluate.predict` cuts the
+    answer at the first newline), scored as in the RAFT harness (`normalize` / `f1` of `RAFT/raft_circuitlora_train_eval.py`).
+    The rule set in the config (`SUCCESS_RULE`, default "f1"; **TODO** Jaden): **f1** = token F1 ≥ `F1_MIN` (0.5);
+    **exact** = normalized exact match (rare: 4% on Llama-2); **soft** = the correct answer's log-probability above its
+    category's median, or token F1 ≥ 0.5 (Pythia's soft rule with F1 standing in for "half the digits right"). "soft" is a
+    relative, median split, so it gives ~50/50 by construction: never use it for the B2 Pythia gate. Every (category, answer-size group) cell needs ≥ 30 successes and ≥ 30 failures in the labelled pool;
+    a cell short of that is dropped and flagged (NB2's rule). **Big pool, small attributed subset (D77):** labelling is
+    cheap (generation only), attribution costs ~50 s per prompt (R2), so label a large pool and attribute at most
+    `ATTR_PER_CLASS` (40) successes and 40 failures per cell, drawn with a fixed seed (≤ 320 prompts for 4 cells ≈ 4.5 h).
+    The subset is saved as `calibration_attributed.csv`. Note: AttrSize then sees a ~50/50 success/failure mix, not
+    the natural one (on Pythia every calibration problem was attributed). Predictions and log-probabilities are saved to
     `calibration_labelled.csv` and reused on a re-run if the questions are unchanged (labels are recomputed)."""),
     code(r'''
-    def normalize(s):   # HotpotQA / SQuAD answer normalization
-        s = "".join(ch for ch in s.lower() if ch not in set(string.punctuation))
-        return " ".join(re.sub(r"\b(a|an|the)\b", " ", s).split())
+    # normalize / f1: copied from the RAFT harness, RAFT/raft_circuitlora_train_eval.py (commit bc509b3, unchanged at 6f5cae2),
+    # so success here is scored exactly as RAFT's evaluation scores answers.
+    def normalize(text):
+        text = text.lower()
+        text = "".join(ch for ch in text if ch not in set(string.punctuation))
+        text = re.sub(r"\b(a|an|the)\b", " ", text)
+        return " ".join(text.split())
 
     def f1(pred, gold):
         p, g = normalize(pred).split(), normalize(gold).split()
-        common = sum(min(p.count(w), g.count(w)) for w in set(p))
-        return 0.0 if common == 0 else 2 * common / (len(p) + len(g))
+        if not p or not g: return float(p == g)
+        common = sum((Counter(p) & Counter(g)).values())
+        if not common: return 0.0
+        return 2 * (common / len(p)) * (common / len(g)) / ((common / len(p)) + (common / len(g)))
 
     labelled_path = f"{OUT}/calibration_labelled.csv"
     old = pd.read_csv(labelled_path, dtype=str, keep_default_na=False) if os.path.exists(labelled_path) else None
@@ -1498,39 +1753,53 @@ NB6 = [
         print("reusing predictions from", labelled_path)
     else:
         from transformers import AutoModelForCausalLM
-        model = AutoModelForCausalLM.from_pretrained(MODEL_ID, torch_dtype=torch.float16).to("cuda" if torch.cuda.is_available() else "cpu")
-        calib["pred"] = evaluate.predict(model, tok, list(calib["prompt"]), max_new_tokens=32, batch_size=4)   # TODO: max answer length
+        dt = torch.float16 if FAMILY == "llama" else torch.float32   # Pythia: fp32, as in NB1-NB4
+        model = AutoModelForCausalLM.from_pretrained(MODEL_ID, torch_dtype=dt).to("cuda" if torch.cuda.is_available() else "cpu")
+        calib["pred"] = evaluate.predict(model, tok, list(calib["prompt"]), max_new_tokens=MAX_NEW_TOKENS, batch_size=4)
         calib["logprob"] = evaluate.answer_logprob(model, tok, list(calib["prompt"]), list(calib["target"]), batch_size=4)
         del model; torch.cuda.empty_cache() if torch.cuda.is_available() else None
         calib.to_csv(labelled_path, index=False)   # saved before the group check, so a re-run doesn't re-label
     preds = list(calib["pred"])
+    print(f"empty predictions: {np.mean([not str(p).strip() for p in preds]):.1%} (should be ~0; predict keeps the first line only)")
     calib["success_exact"] = [normalize(p) == normalize(a) for p, a in zip(preds, calib["answer"])]
+    calib["success_f1"] = [f1(p, a) >= F1_MIN for p, a in zip(preds, calib["answer"])]
     med = calib.groupby("category")["logprob"].transform("median")
     calib["success_soft"] = (calib["logprob"] > med) | np.array([f1(p, a) >= 0.5 for p, a in zip(preds, calib["answer"])])
     calib["success"] = calib[f"success_{SUCCESS_RULE}"]
     t = calib.groupby(["category", "group"])["success"].agg(succ="sum", n="count").reset_index()
     t["fail"] = t["n"] - t["succ"]
     print(t.to_string(index=False))
+    calib.to_csv(labelled_path, index=False)   # the whole labelled pool (keeps the reuse check above valid)
     short = t[(t.succ < MIN_PER_GROUP) | (t.fail < MIN_PER_GROUP)]
-    if len(short):
-        raise SystemExit(f"groups short of {MIN_PER_GROUP}/{MIN_PER_GROUP} under '{SUCCESS_RULE}': merge categories or add questions\n{short}")
-    calib.to_csv(labelled_path, index=False)
-    log_section(4, "success", tables={"counts": t})
+    if len(short):   # D77: a cell short of the minimum even in the labelled pool is dropped (NB2's rule) and flagged
+        print(f"FLAG: dropping {len(short)} cell(s) short of {MIN_PER_GROUP}/{MIN_PER_GROUP} under '{SUCCESS_RULE}':\n{short}")
+        cells = set(zip(short["category"], short["group"]))
+        calib = calib[[c not in cells for c in zip(calib["category"], calib["group"])]].reset_index(drop=True)
+        assert len(calib), "every cell is short: add questions, or revisit SUCCESS_RULE / F1_MIN"
+    # D77: attribute a balanced subset only (~50 s per Llama prompt, R2): at most ATTR_PER_CLASS successes and as many
+    # failures per (category, group) cell, drawn with a fixed seed; the rest of the pool is labelled but not attributed.
+    _rng = np.random.default_rng(0)
+    _keep = [i for _, ix in calib.groupby(["category", "group", "success"]).indices.items() for i in _rng.permutation(ix)[:ATTR_PER_CLASS]]
+    calib = calib.iloc[sorted(_keep)].reset_index(drop=True)
+    calib.to_csv(f"{OUT}/calibration_attributed.csv", index=False)
+    ta = calib.groupby(["category", "group"])["success"].agg(succ="sum", n="count").reset_index()
+    print(f"attributing {len(calib)} prompts (≤ {ATTR_PER_CLASS} successes + ≤ {ATTR_PER_CLASS} failures per cell):\n{ta.to_string(index=False)}")
+    log_section(4, "success", tables={"counts": t, "attributed": ta})
     '''),
 
     md("""
     ## 5. Attribution, circuits, scores, signal check
-    The same calls as Notebook 2, with Llama-2's circuit-only storage (Notebook 5, step 5.4): full shares go to a temp
+    The same calls as Notebook 2, with Llama-2's circuit-only storage (contract 1.5; checked in R2): full shares go to a temp
     folder on Drive (resumes after a disconnect), circuits come from all calibration data, only circuit edges are kept,
     and stability holds the circuits fixed. Faithfulness (step 2.5) is measured for each circuit on its own problems
-    (success circuit on successes, failure circuit on failures), as in step 5.4. AttrSize is computed over all edges from full-graph sums of |share| (its
+    (success circuit on successes, failure circuit on failures). AttrSize is computed over all edges from full-graph sums of |share| (its
     own stability: n/a). Scores, stability and overlap are all computed within the module space (`MODULE_SPACE`).
     Signal is real if the recipe's definition has stability ≥ 0.5 and overlap with AttrSize ≤ 0.7 (guides);
     if not, don't use ContrastLoRA on RAFT (report it)."""),
     code(r'''
     circ_path = f"{SCORES_DIR}/circuits.json"
     edges_full_path, attr_path = f"{SCORES_DIR}/edges_full.json", f"{SCORES_DIR}/attrsize_all_edges.npy"
-    tmp = f"{TMP_SCORES}/raft"
+    tmp = f"{TMP_SCORES}/raft{SUFFIX}"
     if not os.path.exists(circ_path):
         _, sums, abs_sums = attribution.per_problem_scores(hooked, calib, SCORES_DIR, ig_steps=IG_STEPS, tmp_dir=tmp,
                                                            cell_sums=True, abs_sums=True, batch_size=1)
@@ -1545,7 +1814,7 @@ NB6 = [
     CIRC = json.load(open(circ_path))
     if "faithfulness" not in CIRC:   # after the circuits are saved, so a failure here never redoes the attribution
         edges_full = json.load(open(edges_full_path))
-        faith = []   # step 2.5 / 5.4: each circuit on its own problems (success on successes, failure on failures)
+        faith = []   # step 2.5: each circuit on its own problems (success on successes, failure on failures)
         for cat, c in CIRC["circuits"].items():
             for kind, succ in (("success", True), ("failure", False)):
                 sub = calib[(calib.category == cat) & (calib.success == succ)]
@@ -1576,12 +1845,22 @@ NB6 = [
             return scoring.null_z(S, meta, definition, M, n=n_null, seed=seed, circuits_=CIRC_SUB)
         return scoring.module_scores(scoring.edge_scores(definition, S, meta, CIRC_SUB), M)
 
+    def fill(ranked, amount):
+        """Budget filler within MODULE_SPACE. unit "layer": whole layers of the space, as many as is closest to `amount`
+        (budget.fill_budget's "layer" unit would add every module type of a layer, not only q/v)."""
+        if UNIT == "module":
+            names = {m.name for m in SPACE}
+            return budget.fill_budget([u for u in ranked if u in names], amount, MODEL_ID, RANK, "module")
+        per_layer = sum(m.cost(RANK) for m in SPACE if m.layer == 0)
+        top = list(ranked)[:round(amount / per_layer)]
+        mods = [m for m in SPACE if m.layer in top]
+        return budget.Selection({m.name: RANK for m in mods}, sum(m.cost(RANK) for m in mods), top)
+
     def selection(ms, amount):
         """Budget filler over the modules in MODULE_SPACE only."""
         mods = models.adapter_modules(MODEL_ID)
         scores = {m.name: float(s) for m, s in zip(mods, ms) if ALLOWED is None or m.kind in ALLOWED}
-        ranked = select.rank(scores) if UNIT == "module" else select.rank(select.layer_scores(scores, MODEL_ID))
-        return budget.fill_budget(ranked, amount, MODEL_ID, RANK, UNIT)
+        return fill(select.rank(scores) if UNIT == "module" else select.rank(select.layer_scores(scores, MODEL_ID)), amount)
 
     def stability(definition, n=None, n_null=50, seed=0):
         """Step 2.7 stability, as scoring.bootstrap_topk (resampling with replacement within each (category, group,
@@ -1604,27 +1883,36 @@ NB6 = [
     signal_ok = stab >= STABILITY_MIN and ov <= ATTRSIZE_OVERLAP_MAX
     print(f"{DEFINITION}: stability {stab:.2f} (circuits fixed; module space {MODULE_SPACE}), overlap with AttrSize "
           f"{ov:.2f} (AttrSize over all edges; its stability n/a) -> signal_ok={signal_ok}")
-    D.decide("raft.signal_ok", bool(signal_ok), f"stability {stab:.3f}, overlap {ov:.3f} at {RAFT_BUDGET} params; "
-             f"module space {MODULE_SPACE}", nb=NB)
+    D.decide(f"raft{SUFFIX}.signal_ok", bool(signal_ok), f"stability {stab:.3f}, overlap {ov:.3f} at {RAFT_BUDGET} params; "
+             f"module space {MODULE_SPACE}; {MODEL_ID}", nb=NB)
     log_section(5, "signal", tables={"faithfulness": FAITH}, summary={"stability": stab, "overlap_attrsize": ov, "signal_ok": signal_ok,
                                       "attrsize_stability": "n/a"})
     '''),
 
     md("""
-    ## 6. Selection at 4.19M parameters
-    The budget filler on the recipe's module scores at RAFT's budget (4.19M parameters) and rank (stated in the
-    manifest). 4.19M is not a whole number of Llama-2 layers (one layer at rank 32 = 2.50M), so selection is always
-    **per module** (within half a module of 4.19M), even if Notebook 3 froze whole layers (step 5.8 records why).
-    **TODO (team):** the module space, all 7 module types or `q_proj`/`v_proj` only like the RAFT LoRA
-    baseline (`MODULE_SPACE` in the config). A matched Random set uses the same module space, unit and budget."""),
+    ## 6. Selection at the RAFT budget
+    The budget filler on the recipe's module scores at RAFT's budget and rank 32 (stated in the manifest), within
+    `MODULE_SPACE`, in the unit R1 recommended (NB4 step 4.7, D70). Llama-2: 4,194,304 parameters in q/v, which is
+    exactly 8 whole layers (q + v at rank 32 = 524,288 per layer) or 16 modules. Pythia: one rank-32 layer
+    (1,048,576), all 4 module types. Three matched Random sets (seeds 6000–6002) use the same module space, unit and
+    budget. On Llama-2 with unit = layer, Martin's `RAFT/configs/random_layers_seed{0,1,2}.json` are the same kind of
+    Random set (q/v in 8 random layers) and are the Random row of §0.4 B; ours are written too, for reference."""),
     code(r'''
-    SEL = {"contrastlora": selection(MS[DEFINITION], RAFT_BUDGET)}
-    rnd = [u for u in budget.random_ranking(MODEL_ID, UNIT, RANDOM_SEED)
-           if UNIT == "layer" or ALLOWED is None or models.module_index(MODEL_ID)[u].kind in ALLOWED]
-    SEL["random"] = budget.fill_budget(rnd, RAFT_BUDGET, MODEL_ID, RANK, UNIT)
-    half_module = max(m.cost(RANK) for m in models.adapter_modules(MODEL_ID)) / 2
+    SEL = {"contrastlora": selection(MS[DEFINITION], RAFT_BUDGET), "attrsize": selection(MS["attrsize"], RAFT_BUDGET)}   # AttrSize: row 7 of §0.4 B (D71)
+    for seed in RANDOM_SEEDS:
+        SEL[f"random_seed{seed}"] = fill(budget.random_ranking(MODEL_ID, UNIT, seed), RAFT_BUDGET)
+    if MODULE_SPACE != "all":   # D72: q/v is primary; one extra pair over all module types (module unit) shows whether q/v hurts ContrastLoRA
+        _all = models.adapter_modules(MODEL_ID)
+        SEL["contrastlora_all"] = budget.fill_budget(select.rank({m.name: float(s) for m, s in zip(_all, MS[DEFINITION])}),
+                                                     RAFT_BUDGET, MODEL_ID, RANK, "module")
+        for seed in RANDOM_SEEDS:
+            SEL[f"random_all_seed{seed}"] = budget.fill_budget(budget.random_ranking(MODEL_ID, "module", seed), RAFT_BUDGET, MODEL_ID, RANK, "module")
+    half_module = max(m.cost(RANK) for m in SPACE) / 2
+    half_module_all = max(m.cost(RANK) for m in models.adapter_modules(MODEL_ID)) / 2
     for k, s in SEL.items():
-        assert abs(s.params - RAFT_BUDGET) <= half_module, (k, s.params)
+        assert abs(s.params - RAFT_BUDGET) <= (half_module_all if "_all" in k else half_module), (k, s.params)
+        if FAMILY == "llama" and "_all" not in k:   # q/v at rank 32: 16 modules or 8 whole layers hit the budget exactly
+            assert s.params == RAFT_BUDGET, (k, s.params)
         print(f"{k}: {len(s.placement)} modules, {s.params:,} params (budget {RAFT_BUDGET:,}), units {s.units[:10]}")
     log_section(6, "selection", tables={"sets": pd.DataFrame([{"method": k, "n_modules": len(s.placement), "params": s.params}
                                                               for k, s in SEL.items()])})
@@ -1632,7 +1920,7 @@ NB6 = [
 
     md("""
     ## 7. Write manifests
-    ContrastLoRA and the matched Random, in the format `RAFT/raft_circuitlora_train_eval.py` reads (`--module-manifest`),
+    ContrastLoRA, AttrSize and the three matched Random sets, in the format `RAFT/raft_circuitlora_train_eval.py` reads (`--module-manifest`),
     each stating `rank`, `alpha` and `expected_trainable_parameters` (the harness would otherwise default to rank 8).
     If any earlier check says the signal isn't real (Pythia or Llama-2 signal check, NB3's negative test, or section 5
     here), a warning is printed and stamped into the manifests' notes. Then this notebook's decisions are printed and
@@ -1649,8 +1937,8 @@ NB6 = [
     idx = models.module_index(MODEL_ID)
     for k, s in SEL.items():
         path = f"{OUT}/manifest_{k}.json"
-        man = select.write_manifest(s, path, MODEL_ID, method=k, dropout=RAFT_DROPOUT, notes=f"{warn}NB6 RAFT selection; module space {MODULE_SPACE}; "
-                                    f"unit {UNIT} ({UNIT_REASON}); {s.params:,} params realized at budget {RAFT_BUDGET:,}; "
+        man = select.write_manifest(s, path, MODEL_ID, method=k, dropout=RAFT_DROPOUT, notes=f"{warn}NB6 RAFT selection; module space {'all (D72)' if '_all' in k else MODULE_SPACE}; "
+                                    f"unit {'module' if '_all' in k else UNIT} ({UNIT_REASON}); {s.params:,} params realized at budget {RAFT_BUDGET:,}; "
                                     f"definition {DEFINITION}; success rule {SUCCESS_RULE}; corruption {CORRUPTION}")
         assert man["expected_trainable_parameters"] == sum(idx[m].cost(RANK) for m in man["target_modules"])
         print(path, man["rank"], man["alpha"], man["expected_trainable_parameters"])
@@ -1659,7 +1947,7 @@ NB6 = [
     for e in mine:
         print(f"{e['date']}  {e['key']} = {json.dumps(e['value'], default=str)[:300]}\n    evidence: {e['evidence'][:400]}")
     run = train.wb_init(group=NB_DIR, job_type="summary", name=f"{NB}-summary", reinit="finish_previous")
-    art = wandb.Artifact(f"{NB}-manifests", type="results")
+    art = wandb.Artifact(f"{NB}{SUFFIX}-manifests", type="results")
     for p in [f"{ROOT}/outputs/decisions.json"] + [f"{OUT}/manifest_{k}.json" for k in SEL]:
         art.add_file(p)
     run.log_artifact(art)

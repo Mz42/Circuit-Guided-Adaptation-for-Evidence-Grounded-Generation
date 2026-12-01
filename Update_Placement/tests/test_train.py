@@ -190,6 +190,20 @@ def test_run_and_cache(tmp_path, monkeypatch):
     assert train.RunConfig(**{**cfg.__dict__, "seed": 1}).run_id != cfg.run_id
 
 
+def test_update_field_keeps_old_run_ids():
+    """update="lora" (the default) is left out of run_id, so runs from before the field keep their ids (D73)."""
+    import dataclasses, hashlib, json
+    base = dict(notebook="n", step="s", method="m", model_id=TINY_NEOX, placement={"a": 32}, lr=1e-4, lr_other=None,
+                seed=0, budget="medium", train_csv="x/outputs/t.csv", eval_csv="x/outputs/v.csv", eval_split="validation")
+    cfg = train.RunConfig(**base)
+    old = dataclasses.asdict(cfg)
+    for k in ("tags", "update"):
+        old.pop(k)
+    old["train_csv"], old["eval_csv"] = "t.csv", "v.csv"
+    assert cfg.run_id == hashlib.sha1(json.dumps(old, sort_keys=True).encode()).hexdigest()[:12]
+    assert train.RunConfig(**base, update="mine").run_id != cfg.run_id
+
+
 def test_warmup_default():
     base = dict(notebook="n", step="s", method="m", model_id=TINY_NEOX, placement=None, lr=1e-4, lr_other=None,
                 seed=0, budget=None, train_csv="", eval_csv="", eval_split="validation")

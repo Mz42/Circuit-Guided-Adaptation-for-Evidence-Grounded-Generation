@@ -78,6 +78,18 @@ def test_batched_scores_equal_single_problem_scores():
     np.testing.assert_allclose(batched, single, rtol=0, atol=1e-10)
 
 
+def test_block_checkpointing_gives_the_same_scores():
+    """Block checkpointing (used for Llama-2, R2) recomputes activations in the backward pass; scores are unchanged."""
+    from eap.graph import Graph
+    df = _df()[:3]
+    h = attribution.load_hooked(TINY_NEOX, device="cpu", dtype="float64")
+    g = Graph.from_model(h)
+    plain = attribution._raw_scores(h, g, df, ig_steps=3)
+    attribution.enable_block_checkpointing(h)
+    ckpt = attribution._raw_scores(h, g, df, ig_steps=3)
+    np.testing.assert_allclose(ckpt, plain, rtol=0, atol=1e-10)
+
+
 def test_per_problem_sum_matches_eap_batch(hooked, graph):
     """Mean of our raw per-problem scores == the `eap` package's own batch result (same metric)."""
     from eap.attribute import attribute

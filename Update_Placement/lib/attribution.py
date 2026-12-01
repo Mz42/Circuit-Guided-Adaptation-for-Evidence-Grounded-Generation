@@ -120,8 +120,10 @@ def load_hooked(model_id: str, hf_model=None, dtype: str = "float32", device: st
         if hf_model is None:
             hf_model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=getattr(torch, weights_dtype)).to(device)
         build = next(hf_model.parameters()).dtype
+    # Llama: never process weights (also when build == target, e.g. bf16), so fp32 and bf16 scores come from the same model.
     no_processing = (dict(fold_ln=False, center_writing_weights=False, center_unembed=False,
-                          fold_value_biases=False, refactor_factored_attn_matrices=False) if build != target else {})
+                          fold_value_biases=False, refactor_factored_attn_matrices=False)
+                     if models.family(model_id) == "llama" else {})
     model = HookedTransformer.from_pretrained(model_id, hf_model=hf_model, tokenizer=tok,
                                               device=device, dtype=build, **no_processing)
     if build != target:
@@ -133,7 +135,22 @@ def load_hooked(model_id: str, hf_model=None, dtype: str = "float32", device: st
     # Attribution needs gradients w.r.t. activations only; weight gradients would just cost memory.
     for p in model.parameters():
         p.requires_grad_(False)
+    if models.family(model_id) == "llama":
+        enable_block_checkpointing(model)   # R2: without it EAP-IG on ~870-token RAFT prompts ran out of 80 GB even in bf16
     return model
+
+
+# Adapted from Martin's `enable_block_checkpointing` (RAFT/circuit_analysis/raft_circuitlora_eap.ipynb cell 4,
+# commit 6f5cae2): during EAP-IG's backward passes each block keeps only its input and recomputes the rest, instead
+# of storing every per-head activation of every layer. Same scores (tests/test_attribution.py), much less memory.
+def enable_block_checkpointing(model):
+    from torch.utils.checkpoint import checkpoint
+    for blk in model.blocks:
+        def fwd(*a, _orig=blk.forward, **k):
+            if torch.is_grad_enabled():
+                return checkpoint(_orig, *a, use_reentrant=False, **k)
+            return _orig(*a, **k)
+        blk.forward = fwd
 
 
 # ---------------------------------------------------------------- metric and inputs

@@ -50,11 +50,14 @@ class RunConfig:
     checkpoints_at: list[int] | None = None   # evaluate after this many training examples (NB1 step 1.5)
     data_tag: str = ""      # short hash of the data the run used (e.g. of D['cells']), so cached runs never cross datasets
     tags: list[str] = field(default_factory=list)
+    update: str = "lora"     # entry of lora.UPDATE_METHODS (Martin's update rule, D73); left out of run_id when "lora"
 
     @property
     def run_id(self) -> str:
         d = asdict(self)
         d.pop("tags")
+        if d["update"] == "lora":   # runs before the update field existed keep their ids
+            d.pop("update")
         for k in ("train_csv", "eval_csv"):   # hash the path below outputs/, so cached runs survive a move to another host (D62)
             d[k] = d[k].split("/outputs/", 1)[-1]
         return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:12]
@@ -192,7 +195,7 @@ def run(cfg: RunConfig, runs_csv: str, out_dir: str) -> dict:
     set_seed(cfg.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model = AutoModelForCausalLM.from_pretrained(cfg.model_id, torch_dtype=torch.float32)
-    model = lora.apply(model, cfg.placement).to(dev)
+    model = lora.apply(model, cfg.placement, method=cfg.update).to(dev)
     n_params = lora.n_trainable(model)
 
     # ROADMAP 2.4: group = notebook dir (e.g. nb3_dev), name = nb3-3.2-method-budget-seed, model tag pythia/llama.
