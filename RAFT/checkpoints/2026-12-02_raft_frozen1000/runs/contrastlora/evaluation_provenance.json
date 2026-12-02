@@ -1,0 +1,22 @@
+{
+  "model_id": "meta-llama/Llama-2-7b-hf",
+  "model_revision": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "adapter_dir": "/mnt/raft_nb6/outputs/raft_training/contrastlora/adapter",
+  "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+  "max_new_tokens": 128,
+  "progress_every": 5,
+  "metrics": {
+    "n": 1000,
+    "em": 0.225,
+    "f1": 0.29889380625222756,
+    "parse_rate": 0.529,
+    "seconds": 2409.238703139,
+    "adapter_dir": "/mnt/raft_nb6/outputs/raft_training/contrastlora/adapter",
+    "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+    "dtype": "torch.bfloat16",
+    "gpu": "NVIDIA A100 80GB PCIe"
+  },
+  "training_method": "contrastlora",
+  "training_seed": 423,
+  "source_adapter": "/mnt/raft_nb6/outputs/raft_training/contrastlora/adapter"
+}

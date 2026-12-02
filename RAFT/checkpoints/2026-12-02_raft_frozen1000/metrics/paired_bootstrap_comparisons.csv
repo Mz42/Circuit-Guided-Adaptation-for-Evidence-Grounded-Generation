@@ -1,0 +1,7 @@
+comparison,em_difference,ci_low,ci_high,n
+contrastlora_vs_circuitlora,-0.044,-0.071,-0.016,1000
+contrastlora_vs_attrsize,0.003,-0.006,0.013,1000
+contrastlora_vs_random_seed6000,-0.081,-0.111,-0.051,1000
+contrastlora_vs_random_seed6001,-0.068,-0.098,-0.038,1000
+contrastlora_vs_random_seed6002,-0.08,-0.113,-0.047,1000
+contrastlora_vs_random_mean,-0.07633333333333331,-0.10266666666666666,-0.04999999999999999,1000

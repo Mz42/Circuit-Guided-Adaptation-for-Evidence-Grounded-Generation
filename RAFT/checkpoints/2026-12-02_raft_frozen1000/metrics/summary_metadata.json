@@ -1,0 +1,13 @@
+{
+  "runs": [
+    "attrsize",
+    "circuitlora",
+    "contrastlora",
+    "random_seed6000",
+    "random_seed6001",
+    "random_seed6002"
+  ],
+  "resamples": 10000,
+  "seed": 423,
+  "bootstrap": "paired EM bootstrap, 10,000 resamples, percentile 95% CI"
+}

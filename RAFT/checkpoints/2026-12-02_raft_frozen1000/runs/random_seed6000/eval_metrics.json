@@ -1,0 +1,11 @@
+{
+  "n": 1000,
+  "em": 0.306,
+  "f1": 0.40607061241011827,
+  "parse_rate": 0.793,
+  "seconds": 2682.772228346,
+  "adapter_dir": "/mnt/raft_nb6/outputs/raft_training/random_seed6000/adapter",
+  "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+  "dtype": "torch.bfloat16",
+  "gpu": "NVIDIA A100-SXM4-80GB"
+}

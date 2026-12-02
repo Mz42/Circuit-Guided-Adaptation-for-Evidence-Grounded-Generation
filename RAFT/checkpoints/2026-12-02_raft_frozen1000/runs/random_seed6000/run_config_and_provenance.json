@@ -1,0 +1,55 @@
+{
+  "model_id": "meta-llama/Llama-2-7b-hf",
+  "model_revision": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "train_examples": "/mnt/raft_nb6/inputs/raft_examples.json",
+  "eval_examples": "/mnt/raft_nb6/inputs/eval200.json",
+  "module_manifest": "/mnt/raft_nb6/outputs/nb6_raft/manifest_random_seed6000.json",
+  "resolved_modules": [
+    "model.layers.13.self_attn.v_proj",
+    "model.layers.19.self_attn.q_proj",
+    "model.layers.26.self_attn.v_proj",
+    "model.layers.10.self_attn.q_proj",
+    "model.layers.18.self_attn.q_proj",
+    "model.layers.27.self_attn.v_proj",
+    "model.layers.22.self_attn.q_proj",
+    "model.layers.7.self_attn.q_proj",
+    "model.layers.29.self_attn.q_proj",
+    "model.layers.20.self_attn.q_proj",
+    "model.layers.22.self_attn.v_proj",
+    "model.layers.2.self_attn.v_proj",
+    "model.layers.24.self_attn.q_proj",
+    "model.layers.8.self_attn.v_proj",
+    "model.layers.5.self_attn.q_proj",
+    "model.layers.1.self_attn.v_proj"
+  ],
+  "seed": 6000,
+  "num_train": 128,
+  "num_eval": 200,
+  "dtype": "torch.bfloat16",
+  "quantization": null,
+  "trainable_parameters": 4194304,
+  "total_parameters": 6742609920,
+  "training_seconds": 25.596424862000003,
+  "training_metrics": {
+    "train_runtime": 25.4024,
+    "train_samples_per_second": 5.039,
+    "train_steps_per_second": 0.63,
+    "total_flos": 3206542998896640.0,
+    "train_loss": 0.23493065126240253,
+    "epoch": 1.0
+  },
+  "evaluation_metrics": {
+    "n": 200,
+    "em": 0.32,
+    "f1": 0.4221083325310426,
+    "parse_rate": 0.785,
+    "seconds": 527.2830925139999
+  },
+  "gpu": "NVIDIA A100-SXM4-80GB",
+  "packages": {
+    "transformers": "4.57.6",
+    "peft": "0.17.1",
+    "accelerate": "1.16.0",
+    "datasets": "3.6.0"
+  }
+}

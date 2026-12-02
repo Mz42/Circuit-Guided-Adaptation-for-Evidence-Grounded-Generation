@@ -1,0 +1,22 @@
+{
+  "model_id": "meta-llama/Llama-2-7b-hf",
+  "model_revision": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "adapter_dir": "/mnt/raft_nb6/outputs/raft_training/random_seed6001/adapter",
+  "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+  "max_new_tokens": 128,
+  "progress_every": 5,
+  "metrics": {
+    "n": 1000,
+    "em": 0.293,
+    "f1": 0.3934384453021662,
+    "parse_rate": 0.72,
+    "seconds": 1581.8517041090001,
+    "adapter_dir": "/mnt/raft_nb6/outputs/raft_training/random_seed6001/adapter",
+    "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+    "dtype": "torch.bfloat16",
+    "gpu": "NVIDIA A100-SXM4-80GB"
+  },
+  "training_method": "random_seed6001",
+  "training_seed": 6001,
+  "source_adapter": "/mnt/raft_nb6/outputs/raft_training/random_seed6001/adapter"
+}

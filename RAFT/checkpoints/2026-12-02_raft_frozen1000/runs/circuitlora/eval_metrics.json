@@ -1,0 +1,11 @@
+{
+  "n": 1000,
+  "em": 0.269,
+  "f1": 0.35846376126453555,
+  "parse_rate": 0.673,
+  "seconds": 2507.5982256459997,
+  "adapter_dir": "/mnt/raft_nb6/outputs/raft_training/circuitlora/adapter",
+  "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+  "dtype": "torch.bfloat16",
+  "gpu": "NVIDIA A100 80GB PCIe"
+}
