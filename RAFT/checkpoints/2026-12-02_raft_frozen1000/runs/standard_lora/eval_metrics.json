@@ -1,0 +1,13 @@
+{
+  "n": 1000,
+  "em": 0.331,
+  "f1": 0.4388811598370749,
+  "parse_rate": 0.817,
+  "seconds": 3417.7507972780004,
+  "adapter_dir": "/mnt/raft_nb6/inputs/standard_lora_adapter",
+  "base_only": false,
+  "tokenizer_dir": "/mnt/raft_nb6/inputs/standard_lora_adapter",
+  "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+  "dtype": "torch.bfloat16",
+  "gpu": "NVIDIA A100-SXM4-80GB"
+}

@@ -1,0 +1,24 @@
+{
+  "model_id": "meta-llama/Llama-2-7b-hf",
+  "model_revision": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "adapter_dir": null,
+  "base_only": true,
+  "tokenizer_dir": "/mnt/raft_nb6/inputs/standard_lora_adapter",
+  "max_new_tokens": 128,
+  "progress_every": 5,
+  "metrics": {
+    "n": 1000,
+    "em": 0.034,
+    "f1": 0.062499989345692654,
+    "parse_rate": 0.238,
+    "seconds": 2884.1766086519997,
+    "adapter_dir": null,
+    "base_only": true,
+    "tokenizer_dir": "/mnt/raft_nb6/inputs/standard_lora_adapter",
+    "eval_examples": "/mnt/raft_nb6/inputs/eval1000.json",
+    "dtype": "torch.bfloat16",
+    "gpu": "NVIDIA A100-SXM4-80GB"
+  },
+  "training_method": "untuned_base",
+  "training_seed": 423
+}

@@ -1,0 +1,13 @@
+{
+  "method": "untuned_base",
+  "training_seed": 423,
+  "trainable_parameters": 0,
+  "model_id": "meta-llama/Llama-2-7b-hf",
+  "model_revision": "01c7f73d771dfac7d292323805ebc428287df4f9",
+  "evaluation_manifest": "RAFT/results/raft/expanded_eval_1000_v1.manifest.json",
+  "n_eval": 1000,
+  "max_new_tokens": 128,
+  "dtype": "torch.bfloat16",
+  "gpu": "NVIDIA A100-SXM4-80GB",
+  "base_only": true
+}
