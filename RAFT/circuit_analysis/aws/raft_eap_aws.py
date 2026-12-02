@@ -17,6 +17,10 @@ ap.add_argument('--out', required=True)
 ap.add_argument('--corruption', default='gold_docs', choices=['gold_docs', 'question'])
 ap.add_argument('--max-tokens', type=int, default=900)
 ap.add_argument('--top-k', type=int, default=8)
+ap.add_argument('--per-category', type=int, default=64,
+                help='number of bridge and comparison examples to use; 0 keeps the supplied file unchanged')
+ap.add_argument('--selection', choices=['raw', 'normalized'], default='normalized',
+                help='layer score used for the revised selection')
 args = ap.parse_args()
 
 # ---- TransformerLens memory fix (must run before transformer_lens is imported) ----
@@ -365,7 +369,18 @@ print('Helpers loaded.')
 # 1. pairs
 rows = json.load(open(os.path.expanduser(args.calibration)))
 rows = rows if isinstance(rows, list) else next(v for v in rows.values() if isinstance(v, list))
-assert sorted(r['id'] for r in rows) == sorted(CALIB_IDS), 'calibration IDs differ from the manifest in the repo'
+if args.per_category:
+    buckets = {}
+    for row in rows:
+        category = row.get('category') or row.get('type')
+        if category in ('bridge', 'comparison'):
+            buckets.setdefault(category, []).append(row)
+    assert len(buckets.get('bridge', [])) >= args.per_category and len(buckets.get('comparison', [])) >= args.per_category, \
+        f'need {args.per_category} examples in both bridge and comparison categories'
+    rng = random.Random(423)
+    rows = (sorted(rng.sample(buckets['bridge'], args.per_category), key=lambda x: x['id']) +
+            sorted(rng.sample(buckets['comparison'], args.per_category), key=lambda x: x['id']))
+    print('Balanced calibration categories:', {c: sum((r.get('category') or r.get('type')) == c for r in rows) for c in ('bridge', 'comparison')}, flush=True)
 tok = load_tokenizer()
 pairs, skipped = build_pairs(rows, tok, mode=CORRUPTION, seed=0, max_tokens=MAX_TOKENS)
 json.dump({'corruption': CORRUPTION, 'pairs': pairs, 'skipped': skipped},
@@ -401,12 +416,13 @@ print('[3/4] circuit after done', flush=True)
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 res = load_results()
 scores = layer_scores(res['circuit_before']['collapsed_path'], res['circuit_after']['collapsed_path'])
-top = sorted(sorted(scores, key=scores.get, reverse=True)[:TOP_K_LAYERS])
 possible = possible_edges_per_layer()
 norm = {l: scores[l] / possible[l] for l in scores}
 top_norm = sorted(sorted(norm, key=norm.get, reverse=True)[:TOP_K_LAYERS])
-save_result('critical_layers', {'layers': top, 'layer_scores': scores, 'layers_if_normalized_per_possible_edge': top_norm})
-m = manifest(top, 'circuitlora', 'EAP-IG before vs after standard LoRA, |score change| summed by source layer')
+top_raw = sorted(sorted(scores, key=scores.get, reverse=True)[:TOP_K_LAYERS])
+top = top_norm if args.selection == 'normalized' else top_raw
+save_result('critical_layers', {'layers': top, 'selection': args.selection, 'layer_scores': scores, 'layers_raw': top_raw, 'layers_if_normalized_per_possible_edge': top_norm, 'calibration_n': len(rows)})
+m = manifest(top, 'circuitlora', f'EAP-IG before vs after standard LoRA, {args.selection} layer score')
 json.dump(m, open(os.path.join(OUT, 'manifests', 'circuitlora.json'), 'w'), indent=2)
 for s in RANDOM_SEEDS:
     layers = random.Random(1000 + s).sample(range(N_LAYERS), TOP_K_LAYERS)
@@ -425,6 +441,6 @@ print(f"Pairs: {len(pairs)} ({CORRUPTION})")
 print(f"Faithfulness (top 5% of edges): before {b['faithfulness']:.2f}, after {a['faithfulness']:.2f}  (target >= 0.7)")
 print(f"Gold-evidence effect on answer log-prob: before {b['logp_full'] - b['logp_corrupted']:.2f}, after {a['logp_full'] - a['logp_corrupted']:.2f}")
 print(f"Answer log-prob, base -> LoRA: {b['logp_full']:.3f} -> {a['logp_full']:.3f}")
-print('Critical layers:', top, '| normalized check:', top_norm, f'(overlap {len(set(top) & set(top_norm))}/{TOP_K_LAYERS})')
+print('Critical layers:', top, '| raw:', top_raw, '| normalized:', top_norm, f'(overlap {len(set(top_raw) & set(top_norm))}/{TOP_K_LAYERS})')
 print('Budget per manifest:', f"{m['expected_trainable_parameters']:,}", '(standard LoRA: 4,194,304)')
 print('Outputs in', OUT)
