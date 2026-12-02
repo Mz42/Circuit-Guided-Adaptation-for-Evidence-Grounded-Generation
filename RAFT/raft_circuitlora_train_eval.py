@@ -47,6 +47,9 @@ def args():
     p.add_argument("--max-seq-len", type=int, default=1024)
     p.add_argument("--max-new-tokens", type=int, default=128)
     p.add_argument("--trainable-parameter-tolerance", type=float, default=0.20)
+    p.add_argument("--update-method", choices=["lora", "dora_bm"], default="lora",
+                   help="lora: plain LoRA. dora_bm: DoRA (PEFT use_dora); on q/v (d_in = d_out) the rank stays and "
+                        "the magnitude vectors add d_out per module (+65,536 for 16 Llama q/v modules)")
     return p.parse_args()
 
 
@@ -202,16 +205,23 @@ def main():
     modules = resolve_modules(model, manifest["target_modules"])
     train, train_encoded = tokenize(train, tokenizer, cfg.max_seq_len)
     evaluation, _ = tokenize(evaluation, tokenizer, cfg.max_seq_len)
+    unit = min(model.get_submodule(n).in_features + model.get_submodule(n).out_features for n in modules) \
+        * int(manifest.get("rank", cfg.rank))   # one module's plain-LoRA cost (q/v at rank 32: 262,144)
     lora = LoraConfig(r=int(manifest.get("rank", cfg.rank)),
                       lora_alpha=int(manifest.get("alpha", cfg.alpha)),
                       lora_dropout=float(manifest.get("dropout", cfg.dropout)),
                       bias="none", task_type=TaskType.CAUSAL_LM, target_modules=modules,
                       rank_pattern=manifest.get("rank_pattern") or None,
-                      alpha_pattern=manifest.get("alpha_pattern") or None)
+                      alpha_pattern=manifest.get("alpha_pattern") or None,
+                      use_dora=cfg.update_method == "dora_bm")
     model = get_peft_model(model, lora)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
     expected = manifest.get("expected_trainable_parameters")
+    if expected and cfg.update_method != "lora":   # D71: an update rule must match plain LoRA within half a module
+        half = unit // 2
+        if abs(trainable - expected) > half:
+            raise ValueError(f"{cfg.update_method} budget: actual={trainable}, expected={expected}, limit +-{half}")
     if expected and abs(trainable - expected) / expected > cfg.trainable_parameter_tolerance:
         raise ValueError(f"Parameter budget mismatch: actual={trainable}, expected={expected}")
     model.print_trainable_parameters()
@@ -234,7 +244,7 @@ def main():
                   "train_examples": str(cfg.train_examples), "eval_examples": str(cfg.eval_examples),
                   "module_manifest": str(cfg.module_manifest), "resolved_modules": modules,
                   "seed": cfg.seed, "num_train": len(train), "num_eval": len(evaluation),
-                  "dtype": str(dtype), "quantization": None, "trainable_parameters": trainable,
+                  "dtype": str(dtype), "quantization": None, "trainable_parameters": trainable, "update_method": cfg.update_method,
                   "total_parameters": total, "training_seconds": seconds,
                   "training_metrics": result.metrics, "evaluation_metrics": metrics,
                   "gpu": torch.cuda.get_device_name(0),
