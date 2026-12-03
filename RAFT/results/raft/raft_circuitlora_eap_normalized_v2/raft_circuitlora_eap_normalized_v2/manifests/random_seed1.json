@@ -1,0 +1,36 @@
+{
+  "method": "random_layers",
+  "selection_source": "random.Random(1001).sample(range(32), 8)",
+  "layers": [
+    2,
+    3,
+    6,
+    12,
+    17,
+    24,
+    27,
+    30
+  ],
+  "target_modules": [
+    "model.layers.2.self_attn.q_proj",
+    "model.layers.2.self_attn.v_proj",
+    "model.layers.3.self_attn.q_proj",
+    "model.layers.3.self_attn.v_proj",
+    "model.layers.6.self_attn.q_proj",
+    "model.layers.6.self_attn.v_proj",
+    "model.layers.12.self_attn.q_proj",
+    "model.layers.12.self_attn.v_proj",
+    "model.layers.17.self_attn.q_proj",
+    "model.layers.17.self_attn.v_proj",
+    "model.layers.24.self_attn.q_proj",
+    "model.layers.24.self_attn.v_proj",
+    "model.layers.27.self_attn.q_proj",
+    "model.layers.27.self_attn.v_proj",
+    "model.layers.30.self_attn.q_proj",
+    "model.layers.30.self_attn.v_proj"
+  ],
+  "rank": 32,
+  "alpha": 64,
+  "dropout": 0.05,
+  "expected_trainable_parameters": 4194304
+}

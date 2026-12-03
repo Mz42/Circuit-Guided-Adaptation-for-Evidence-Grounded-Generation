@@ -20,3 +20,6 @@ wandb/
 
 # ContrastLoRA local smoke runs and results pulled from Drive
 Update_Placement/_local_run/
+
+# Large raw EAP-IG graph dumps; retain compact results and manifests instead.
+RAFT/results/raft/raft_circuitlora_eap_normalized_v2/**/circuits/raw/

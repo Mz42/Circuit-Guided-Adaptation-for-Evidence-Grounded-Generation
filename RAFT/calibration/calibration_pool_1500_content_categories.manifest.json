@@ -1,0 +1,41 @@
+{
+  "source": "RAFT/calibration/calibration_pool_1500.json",
+  "n": 1500,
+  "method": "deterministic regex and lexical-overlap heuristics; no model-generated labels",
+  "dimensions": {
+    "native_type": {
+      "bridge": 750,
+      "comparison": 750
+    },
+    "primary": {
+      "comparison_like": 130,
+      "lookup_entity_or_phrase": 1019,
+      "lookup_numeric_or_date": 130,
+      "yes_no": 221
+    },
+    "question_form": {
+      "comparison_like": 130,
+      "multi_hop_lookup": 1149,
+      "yes_no": 221
+    },
+    "answer_shape": {
+      "date_or_year": 108,
+      "long_phrase": 9,
+      "medium_phrase": 123,
+      "number": 26,
+      "short_entity": 1017,
+      "yes_no": 217
+    },
+    "evidence_complexity": {
+      "five_plus_evidence_sentences": 20,
+      "three_to_four_evidence_sentences": 359,
+      "two_evidence_sentences": 1121
+    },
+    "distractor_overlap": {
+      "high": 440,
+      "low": 31,
+      "medium": 1029
+    }
+  },
+  "caveat": "Labels are analysis strata and must be validated before being interpreted as mechanisms."
+}

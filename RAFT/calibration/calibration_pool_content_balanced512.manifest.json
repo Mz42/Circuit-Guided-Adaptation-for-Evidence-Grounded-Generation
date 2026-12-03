@@ -1,0 +1,14 @@
+{
+  "source": "RAFT/calibration/calibration_pool_1500_content_categories.json",
+  "n": 512,
+  "seed": 423,
+  "per_primary": 128,
+  "primary_counts": {
+    "comparison_like": 128,
+    "lookup_entity_or_phrase": 128,
+    "lookup_numeric_or_date": 128,
+    "yes_no": 128
+  },
+  "selection": "uniform deterministic sample within each primary content stratum",
+  "caveat": "Heuristic analysis strata; validate faithfulness before using for model conclusions."
+}

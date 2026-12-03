@@ -1,0 +1,19 @@
+{
+  "source": "hotpotqa/hotpot_qa train/distractor",
+  "dataset_revision": "1908d6afbbead072334abe2965f91bd2709910ab",
+  "seed": 423,
+  "scanned": 4261,
+  "n": 1500,
+  "counts": {
+    "bridge": 750,
+    "comparison": 750
+  },
+  "max_prompt_tokens": 700,
+  "excluded_id_files": [
+    "/content/drive/MyDrive/ContrastLoRA/code/RAFT/calibration/exclude_ids/pilot25_ids.json",
+    "/content/drive/MyDrive/ContrastLoRA/code/RAFT/calibration/exclude_ids/test1000_ids.json",
+    "/content/drive/MyDrive/ContrastLoRA/code/RAFT/calibration/exclude_ids/test200_ids.json",
+    "/content/drive/MyDrive/ContrastLoRA/code/RAFT/calibration/exclude_ids/train128_ids.json"
+  ],
+  "sha256": "13def118780dd81b0c630795c6b00a12d4947c19c26d35087461ee92478c1ea1"
+}
