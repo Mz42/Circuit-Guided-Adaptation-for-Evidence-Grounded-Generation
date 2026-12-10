@@ -1,0 +1,13 @@
+step,method,budget,acc_mean,acc_std,n_params,n_seeds
+4.8_module_final,attrsize_module,large,85.33,0.13,5242880.0,3
+4.8_module_final,attrsize_module,medium,82.88,1.19,2162688.0,3
+4.8_module_final,attrsize_module,small,81.03,0.73,1114112.0,3
+4.8_module_final,circuitlora,large,83.93,0.4,5242880.0,3
+4.8_module_final,circuitlora,medium,82.73,0.64,2097152.0,3
+4.8_module_final,circuitlora,small,79.75,0.96,1048576.0,3
+4.8_module_final,contrast_module,large,85.88,0.42,5242880.0,3
+4.8_module_final,contrast_module,medium,84.12,0.55,2228224.0,3
+4.8_module_final,contrast_module,small,81.03,0.73,1114112.0,3
+4.8_module_final,random_module,large,83.05,0.69,5330261.333333333,3
+4.8_module_final,random_module,medium,80.05,2.25,2140842.6666666665,3
+4.8_module_final,random_module,small,75.33,2.78,1114112.0,3

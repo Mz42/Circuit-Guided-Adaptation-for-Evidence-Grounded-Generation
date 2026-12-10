@@ -240,8 +240,8 @@ def summary_cells(nb, keys_files):
         run = train.wb_init(group=NB_DIR, job_type="summary", name=f"{{NB}}-summary", tags=[FAMILY], reinit="finish_previous")
         art = wandb.Artifact(f"{{NB}}-outputs", type="results")
         for p in [f"{{ROOT}}/outputs/decisions.json"] + {keys_files}:
-            if os.path.exists(p):
-                art.add_file(p)
+            if os.path.exists(p):   # name keeps the step folder: steps 4.7 and 4.8 both write summary.csv
+                art.add_file(p, name=os.path.relpath(p, OUT) if p.startswith(OUT) else os.path.basename(p))
         run.log_artifact(art)
         run.finish()
         print("uploaded", NB, "artifact")'''),
@@ -288,6 +288,7 @@ NB4 = [
     MIXED_R_HIGH, MIXED_R_LOW = 32, 8                     # step 4.4: rank 32 on chosen layers, rank 8 elsewhere
     MIXED_LR_HIGH, MIXED_LR_LOW = 4e-4, 3e-4              # step 4.4: replication's (CircuitLoRA's) rates
     RANDOM_LAYER_SEED_BASE = 4400                         # step 4.4: 5 random layers, new per seed
+    RANDOM_MODULE_SEED_BASE = 4800                        # step 4.8: Random-module draws a new module set per seed (base + seed)
     # step 4.5: reference rows
     REF_LORA_RANKS = [2, 16]                              # step 4.5: ordinary LoRA on all modules
     REF_LORA_LR = 3e-4                                    # step 4.5
@@ -644,9 +645,100 @@ NB4 = [
              f"layer 'differ' {lay_mean:.2f} at medium on test; rule: higher medium mean, modules if within 1.5", nb=NB)
     log_step("4.7", "modules", tables={"summary": t47}, summary={"recommended_unit": unit47})
     '''),
+
+    md("""
+    ## Step 4.8: Final Pythia table at the module unit *(D78)*
+    ContrastLoRA's official unit is **module** (D75's rule, fixed before any module result). This step completes the
+    module table in step 4.3's shape (four methods × three budgets × 3 seeds) and protocol (rank 32, Notebook 3's
+    learning rate per budget, train on train, score once on test). New runs only: ContrastLoRA-module at **small**
+    (the same set as AttrSize-module there, so it is trained once and reused) and **Random-module** at every budget
+    (a new random module set per seed, the same budget filler). Reused: ContrastLoRA-module and AttrSize-module at
+    medium and large (step 4.7), CircuitLoRA (step 4.3, always whole layers). Comparisons (D71's list), each with the
+    paired bootstrap CI and per-seed differences: **primary ContrastLoRA-module − CircuitLoRA at medium**; secondary
+    − Random-module, − AttrSize-module, CircuitLoRA − Random-module at every budget, and the mixed-rank
+    ContrastLoRA − CircuitLoRA (step 4.4). The layer table (steps 4.3-4.6) stays as the development-unit result."""),
+    code(r'''
+    S48 = sdir("4.8", "module_final")
+    SETS48 = {}
+    for b in BUDGETS:
+        SETS48[f"contrast_module/{b}"] = find_set("contrast", "module", b, "differ", "half")
+        SETS48[f"attrsize_module/{b}"] = find_set("attrsize", "module", b, rule="half")
+        for s in SEEDS:
+            SETS48[f"random_module/{b}/s{s}"] = budget.fill_budget(
+                budget.random_ranking(MODEL_ID, "module", RANDOM_MODULE_SEED_BASE + s), BUDGETS[b], MODEL_ID, RANK,
+                "module").placement
+    sets48 = {k: {"id": set_id(p), "params": sum(idx[n].cost(r) for n, r in p.items()), "layers": layers_of(p),
+                  "n_modules": len(p), "placement": p} for k, p in SETS48.items()}
+    sets48_path = f"{S48}/sets.json"
+    if os.path.exists(sets48_path):
+        old = {k: v["id"] for k, v in json.load(open(sets48_path)).items()}
+        if old != {k: v["id"] for k, v in sets48.items()}:
+            raise SystemExit(f"step 4.8 sets changed since its first run ({sets48_path}); refusing to continue")
+    json.dump(sets48, open(sets48_path, "w"), indent=1)
+    print(pd.DataFrame([{"set": k, "id": v["id"], "params": v["params"], "n_modules": v["n_modules"],
+                         "layers": v["layers"]} for k, v in sets48.items()]).to_string(index=False))
+
+    # reuse: step 4.7's module runs (medium, large) and step 4.3's CircuitLoRA runs; train only what is missing
+    done48 = {(r["budget"], int(r["seed"]), frozenset(SETS47[f"{r['method']}/{r['budget']}"].items())): r
+              for r in ROWS_47 if r["method"] in ("contrast_module", "attrsize_module") and not r.get("reused_from")}
+    ROWS_48 = [r for r in ROWS_43 if r["method"] == "circuitlora"]
+    for b in BUDGET_ORDER:
+        for s in SEEDS:
+            for m in ["contrast_module", "attrsize_module", "random_module"]:
+                key = f"random_module/{b}/s{s}" if m == "random_module" else f"{m}/{b}"
+                sig_ = (b, s, frozenset(SETS48[key].items()))
+                if sig_ in done48:
+                    ROWS_48.append(dict(done48[sig_], method=m,
+                                        **({"reused_from": done48[sig_]["method"]} if done48[sig_]["method"] != m else {})))
+                else:
+                    done48[sig_] = run_cfg("4.8_module_final", m, SETS48[key], LR_PER_BUDGET[b], s, b)
+                    ROWS_48.append(done48[sig_])
+    runs48 = pd.DataFrame(ROWS_48)
+    runs48["step"] = "4.8_module_final"          # one label so compare() pairs runs across steps
+    t48 = summarize(runs48)
+    t48.to_csv(f"{S48}/summary.csv", index=False)
+    print("(circuitlora = step 4.3's whole-layer runs)\n" + t48.to_string(index=False))
+
+    cmp48 = {}
+    pairs48 = [("contrast_module", "circuitlora"), ("contrast_module", "random_module"),
+               ("contrast_module", "attrsize_module"), ("circuitlora", "random_module")]
+    set48 = lambda m, b: SETS[f"circuitlora/{b}"] if m == "circuitlora" else SETS48.get(f"{m}/{b}")   # None: random
+    for b in ["medium", "small", "large"]:
+        for m1, m2 in pairs48:
+            p1, p2 = set48(m1, b), set48(m2, b)
+            c = "same set" if p1 is not None and p1 == p2 else compare(runs48, m1, m2, b, "4.8_module_final", TEST_DF)
+            cmp48[f"{m1}_minus_{m2}/{b}"] = c
+    runs44 = pd.DataFrame(ROWS_44)
+    cmp48["contrast_mixed_minus_circuitlora_mixed/mixed"] = compare(runs44, "contrast_mixed", "circuitlora_mixed",
+                                                                    "mixed", "4.4_mixed", TEST_DF)
+    for k, c in cmp48.items():
+        print(f"{k}: " + (c if isinstance(c, str) else "predictions unavailable" if c is None else
+              f"{c['diff']:+.2f} points, {c['ci_level']}% CI [{c['ci_low']:+.2f}, {c['ci_high']:+.2f}]; "
+              f"per-seed {[round(x, 2) for x in c['per_seed_diff']]}"))
+    json.dump(cmp48, open(f"{S48}/comparisons.json", "w"), indent=1)
+
+    fig, ax = plt.subplots(figsize=(5, 3.5))
+    for m in ["contrast_module", "attrsize_module", "circuitlora", "random_module"]:
+        t = t48[t48.method == m].set_index("budget").reindex(["small", "medium", "large"]).dropna(subset=["acc_mean"])
+        ax.errorbar([BUDGETS[b] / 1e6 for b in t.index], t["acc_mean"], yerr=t["acc_std"].fillna(0), marker="o",
+                    capsize=3, label=m)
+    ax.set_xlabel("budget (M trainable parameters)"); ax.set_ylabel("test accuracy (%)"); ax.legend()
+    ax.set_title("Accuracy vs budget, module unit (CircuitLoRA: layers)")
+    fig.tight_layout(); fig.savefig(f"{S48}/acc_vs_budget.png", dpi=150); plt.show()
+
+    h = cmp48["contrast_module_minus_circuitlora/medium"]
+    D.decide("headline_pythia_module", cmp48,
+             "D78: final Pythia table at the module unit (CircuitLoRA whole layers). Primary: ContrastLoRA-module - "
+             f"CircuitLoRA at medium on test: {None if not isinstance(h, dict) else round(h['diff'], 2)}", nb=NB)
+    log_step("4.8", "module_final", tables={"summary": t48}, figs={"acc_vs_budget": f"{S48}/acc_vs_budget.png"},
+             summary={} if not isinstance(h, dict) else {"headline_diff": h["diff"], "headline_ci_low": h["ci_low"],
+                                                         "headline_ci_high": h["ci_high"]})
+    '''),
     *summary_cells("nb4", '[f"{OUT}/results_arith.csv", f"{OUT}/step4.2_freeze/sets.json", '
                           'f"{OUT}/step4.6_report/headline.json", f"{OUT}/step4.6_report/per_category.csv", '
-                          'f"{OUT}/step4.7_modules/summary.csv", f"{OUT}/step4.7_modules/comparisons.json"]'),
+                          'f"{OUT}/step4.7_modules/summary.csv", f"{OUT}/step4.7_modules/comparisons.json", '
+                          'f"{OUT}/step4.8_module_final/summary.csv", f"{OUT}/step4.8_module_final/comparisons.json", '
+                          'f"{OUT}/step4.8_module_final/sets.json"]'),
 ]
 
 
