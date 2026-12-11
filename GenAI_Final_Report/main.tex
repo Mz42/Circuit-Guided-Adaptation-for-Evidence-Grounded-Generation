@@ -1,0 +1,445 @@
+\documentclass[twocolumn,10pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{10x23project}
+\usepackage{booktabs}
+\usepackage{amssymb}
+
+% Begin Document
+\begin{document}
+
+% Title
+\title{A RAFT with a Compass: Circuit-Guided Adaptation for Evidence-Grounded Generation}
+\author{Jaden Lee (Andrew email: \texttt{jadenlee@andrew.cmu.edu}) \and
+Martin Zhang (Andrew email: \texttt{lezhiz@andrew.cmu.edu}) \and
+Ethan Tran (Andrew email: \texttt{ethantra@andrew.cmu.edu})\\
+10-423 Generative AI Course Project}
+\date{\today}
+\maketitle
+
+\linenumbers
+
+\begin{abstract}
+CircuitLoRA uses changes in circuit attribution to choose where to fine-tune a model. On Pythia arithmetic we reproduced CircuitLoRA's circuit faithfulness, but its advantage over random placement was only 0.2 accuracy points. Our base-model-only placement rule, ContrastLoRA, gained 1.68 points over CircuitLoRA at the medium layer budget. Changing the update rule on a fixed placement gave little further benefit. On 1,000 HotpotQA questions, standard LoRA achieved 33.1\% exact match, ahead of CircuitLoRA (26.9\%) and ContrastLoRA (22.5\%). We use the failed transfer to examine when circuit attribution is informative enough to guide adaptation.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Edge attribution patching with integrated gradients (EAP-IG) identifies connections that contribute to model behavior \citep{hanna2024faith}. CircuitLoRA compares these connections before and after a preliminary fine-tune and assigns more low-rank adaptation (LoRA) capacity to layers whose edges changed most \citep{wang2025understanding,hu2022lora}.
+
+Can circuit information tell us where to place adapters or how to train them? We started with CircuitLoRA's addition and subtraction task on Pythia-1.4B. Circuit faithfulness reached 87.1\% before fine-tuning and 90.4\% afterward. CircuitLoRA beat random placement by just 0.2 accuracy points in our replication (95\% CI $[-3.4,3.8]$). The original paper reported a 5.2-point gain.
+
+To choose adapter locations without a preliminary fine-tune, we compared the base model's circuit attributions on problems it solved and problems it missed. We call this placement rule ContrastLoRA. We then held the locations fixed to test parameter-matched DoRA and ContrastInit (Figure~\ref{fig:project-overview}). On arithmetic, ContrastLoRA gained 1.68 points over CircuitLoRA at the medium layer budget. Would that gain carry over to answering questions from retrieved documents? On 1,000 HotpotQA questions, standard LoRA scored 33.1\% exact match, ahead of CircuitLoRA (26.9\%) and ContrastLoRA (22.5\%).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{project_overview.png}
+  \caption{Overview of the project pipeline. CircuitLoRA uses before/after fine-tuning edge changes, while ContrastLoRA uses base-model success/failure attribution to select adapter modules. Both guide RAFT-style training on HotpotQA and are evaluated against matched baselines.}
+  \label{fig:project-overview}
+\end{figure*}
+
+\section{Dataset / Task}
+
+\subsection{Arithmetic Test}
+\label{sec:arith}
+
+We developed the placement and update rules on a controlled arithmetic test bed with Pythia-1.4B-deduped \citep{biderman2023pythia}, the model and task family of CircuitLoRA. It is small enough to train one adapter in 1 to 3 minutes on an A100, so every method can be run with 3 seeds at 3 parameter budgets, and the answers are exact, so differences of about one point can be measured.
+
+\paragraph{Problem generation.} Problems follow the CircuitLoRA authors' generators (repository \texttt{Xu0615/FinetuneCircuits}, commit \texttt{fdaeeaa}): the same number ranges, prompt formats and single-token answer filter. Instead of sampling until a target count is reached, each category's full space of valid problems is enumerated once, so sets are drawn without replacement and no problem appears in two splits. Two prompt formats are used:
+\begin{itemize}
+  \item Add/Sub: \texttt{Calculate the result of the following arithmetic expression and provide only the final answer: 284 - 135 =}, target \texttt{\textvisiblespace 149}.
+  \item Linear function: \texttt{There is a function y=4x+5. Given x=1,2,3,4, y=9,13,17,21,}, target \texttt{25}.
+\end{itemize}
+For the ContrastLoRA experiments we omit the trailing newline in calibration, training and evaluation. CircuitLoRA trains with a newline, but with it the base model scores 0\% on additions, which leaves no solved problems to contrast against failures.
+
+\paragraph{Choosing the categories.} We screened 21 candidate categories (operation, carry or borrow, and answer range) and kept the 6 that met two conditions: the base model solves enough problems to build a success circuit, and fine-tuning leaves room for placement to matter (random placements at least 3 points below a fine-tuning ceiling at the small or medium budget, and at most 90\% accurate). Table~\ref{tab:arith-cells} lists the kept categories.
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Category & \shortstack{Base acc.\\(\%)} & Train & Val. & Test \\
+    \midrule
+    Add, with carry, 1--100         & 24.0 & 750 & 166 & 333 \\
+    Add, no carry, 301--500         &  6.2 & 750 & 167 & 334 \\
+    Sub, with borrow, 101--300      & 21.6 & 750 & 166 & 333 \\
+    Sub, no borrow, 301--500        & 12.8 & 750 & 167 & 333 \\
+    Linear function, slope 1--10    & 54.0 & 750 & 167 & 333 \\
+    Linear function, slope 11--20   & 16.0 & 750 & 167 & 334 \\
+    \midrule
+    Total                           & 23.0\rlap{$^{a}$} & 4{,}500 & 1{,}000 & 2{,}000 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The six arithmetic categories kept after screening, with the base model's accuracy and the number of problems per split. $^{a}$Untuned model on the full test set.}
+  \label{tab:arith-cells}
+\end{table}
+
+A separate \textbf{calibration} pool of 3{,}425 problems (drawn from 4{,}377 candidates) is labelled by the base model as solved or failed and feeds every placement score and ContrastInit's gradients. About 15\% of the pool is solved. Within each category, solved and failed problems are compared inside two answer-size groups, so the contrast does not simply separate small numbers from large ones. Training uses the 4{,}500-problem split, development choices (learning rates, starting step sizes) use validation, and the 2{,}000-problem test split is scored once per run.
+
+\paragraph{Metric.} Exact match: the model decodes greedily, the first number in its output is parsed, and a problem counts as correct only if that number equals the answer. Accuracy is the percentage of test problems correct. Because every run saves its prediction for every test problem, two methods can be compared problem by problem (Section~\ref{sec:update-exp}).
+
+\paragraph{Reference points (test accuracy).} Untuned model 23.0\%; rank-2 LoRA on all 96 modules 78.4\%; rank-16 LoRA on all modules (12.6M parameters) 83.9\%; full fine-tuning 82.6\%.
+
+\subsection{Evidence-grounded generation}
+We use the \texttt{distractor} configuration of \texttt{hotpotqa/hotpot\_qa} (revision \texttt{1908d6a}) with Llama-2-7B, the model family used by RAFT \citep{yang2018hotpotqa,touvron2023llama2,zhang2024raft}. On these multi-hop Wikipedia questions the model must locate evidence across paragraphs. We combine the gold documents with three distractors, ask for quoted evidence and a \texttt{Final answer:} field, and score normalized answer exact match (EM), token F1 and the fraction of outputs with a parseable answer. EM and F1 assess the answer; neither directly scores the quoted evidence.
+
+We trained on 128 examples and used 25 questions for the pilot. The first 200 questions of the expanded 1,000-question validation sample are the original frozen evaluation set, in the same order. The selection script excludes training, pilot and calibration IDs. The two reported evaluation sizes therefore share observations. We used 32 train-split examples for the CircuitLoRA calibration. For ContrastLoRA placement the saved selector used an F1-based success rule and gold-document corruption, chose 16 query/value modules, and flagged the attribution signal as weak. We retained this as a test of transfer. The separate ContrastInit experiment labeled 1,500 calibration examples using token F1 $\geq 0.5$ to estimate gradients (Appendix~\ref{sec:update-exp}).
+
+\section{Related Work}
+Mechanistic interpretability studies how behaviors are implemented in neural-network computation graphs \citep{olah2020zoom}; circuits are subgraphs of components and edges that implement a behavior, such as indirect-object identification \citep{wang2023ioi}. ACDC automates circuit discovery \citep{conmy2023automated}, while EAP-IG scores edge effects and evaluates circuit faithfulness \citep{hanna2024faith}. CircuitLoRA uses circuit changes to allocate LoRA capacity and tests robustness under perturbed inputs \citep{wang2025understanding}. Precise SFT similarly updates only task-relevant components \citep{zhang2024arithmetic}; studies of entity tracking and procedural tasks support the idea that fine-tuning can strengthen existing mechanisms \citep{prakash2024finetuning,jain2024mechanistically}.
+
+Retrieval-Augmented Generation (RAG) combines a parametric language model with retrievable external memory \citep{lewis2020rag}. Retrieval-augmented fine-tuning (RAFT) uses supporting documents, distractors, and evidence-grounded targets so models learn to filter irrelevant context \citep{zhang2024raft}. We use Llama-2-7B, the RAFT base model \citep{touvron2023llama2}. LoRA provides the parameter-efficient baseline; AdaLoRA reallocates ranks, DoRA separates magnitude and direction, and IFCLoRA performs base-model-only rank allocation \citep{hu2022lora,zhang2023adalora,liu2024dora,zhang2026ifclora}. Our distinction is the success/failure contrast used to identify weak points. During development we also tested scores against shuffled labels, following the permutation approach of \citep{subramanian2005gsea}; the weight-space programming report motivates our controlled, gradient-based study \citep{takehi2026weightspace}.
+
+\section{Methods}
+
+We developed the placement rule on arithmetic and tested transfer on HotpotQA. Matching the adapter budgets lets us ask whether location matters. The untuned and fully fine-tuned models give reference points at either end of the parameter range.
+
+\paragraph{EAP-IG.} A circuit is a set of edges $e = (u \to v)$ between attention heads and MLPs. EAP-IG \citep{hanna2024faith} scores an edge by how much the model's output metric $L$ changes when the activation $z_u$ that $u$ sends to $v$ is swapped for its value on a corrupted input $x'$:
+\begin{equation}
+  a_e(x) = \bigl(z_u(x') - z_u(x)\bigr)^{\!\top} \frac{1}{m}\sum_{k=1}^{m} \frac{\partial L\bigl(x' + \tfrac{k}{m}(x - x')\bigr)}{\partial z_v},
+\end{equation}
+where the gradient is averaged along $m$ steps between the corrupted and clean inputs. A circuit is the top-scoring edges, and it is \emph{faithful} if running only those edges recovers most of the full model's behavior.
+
+\paragraph{CircuitLoRA.} CircuitLoRA \citep{wang2025understanding} fine-tunes a rank-2 LoRA \citep{hu2022lora}, finds circuits before and after, and scores each layer $\ell$ by how much its outgoing edges changed,
+\begin{equation}
+  \Delta_\ell = \textstyle\sum_{e:\,\mathrm{src}(e)\in\ell} \bigl|a_e^{\text{after}} - a_e^{\text{before}}\bigr|.
+\end{equation}
+The top five layers get rank 32 and the rest rank 8. In our selected-only setting, the top layers alone receive adapters.
+
+\paragraph{ContrastLoRA.} On arithmetic, ContrastLoRA uses five integration steps ($m=5$) and selects adapters directly from the base model.
+\begin{enumerate}
+  \item \textbf{Label.} Run the untuned model $f$ on calibration problems and split them into solved and failed sets, $S = \{x : f(x) = y\}$ and $F = \{x : f(x) \neq y\}$.
+  \item \textbf{Attribute.} Run EAP-IG on every problem, with $L = \log p(y \mid x)$ and a corrupted copy $x'$ that changes one number. Each edge's score becomes its share of that problem's total, $s_e(x) = a_e(x) / \sum_{e'} |a_{e'}(x)|$.
+  \item \textbf{Contrast.} Average the shares over solved and failed problems, $\bar s_e^{S}$ and $\bar s_e^{F}$, and score each edge in either circuit (top 5\% of edges by $|\bar s_e^{S}|$ or $|\bar s_e^{F}|$) by $\mathrm{score}(e) = |\bar s_e^{S} - \bar s_e^{F}|$. Solved problems tend to have smaller answers, so each category is split at its median answer, and the two halves and the six categories are averaged with equal weight.
+  \item \textbf{Map to modules.} Each edge links the module that writes it to the module that reads it, so its score is split evenly between them: $\mathrm{score}(M) = \sum_{e \ni M} \tfrac{1}{2}\,\mathrm{score}(e)$. A module is a layer's attention input, attention output, MLP input or MLP output.
+  \item \textbf{Fill the budget.} Put adapters on the highest-scoring modules until the parameter budget $B$ runs out, $\sum_{M \in \mathcal{A}} \mathrm{params}(M) \le B$.
+\end{enumerate}
+\textsc{AttrSize} averages $|s_e(x)|$ over problems within each group, then weights groups and categories equally. It uses all edges and ignores success labels. This tests whether attribution magnitude alone explains the gain. Random tests whether the selected locations beat chance at the same budget.
+
+\paragraph{RAFT baselines.} On HotpotQA we also evaluate untuned Llama-2-7B, standard LoRA on \texttt{q\_proj} and \texttt{v\_proj} in all 32 blocks (rank 8, $\alpha = 16$, 4.19M parameters), and full fine-tuning. Each concentrated placement uses rank 32 on 16 modules, with the same 4.19M budget on \texttt{q\_proj} and \texttt{v\_proj}.
+
+\paragraph{Update rules.} Plain LoRA learns a low-rank update to frozen weights. For DoRA we adjust the rank to pay for the extra magnitude vector. ContrastInit initializes both low-rank factors from the leading singular directions of the loss gradient on failed calibration examples. An all-examples gradient controls for the effect of using a gradient at all. We choose the starting step on held-out failures before training. Appendix~\ref{sec:update-methods} gives the parameter accounting, initialization and stopping rule.
+
+\section{Experiments}
+
+
+\subsection{CircuitLoRA replication}
+\label{sec:replication}
+
+
+Table~\ref{tab:replication} and Figure~\ref{fig:replication} compare five paired seeds on 500 test problems. We followed the released code's 90/10 split, retained its trailing newline and scored the first generated token. The circuits recovered 87.1\% of full-model behavior before fine-tuning and 90.4\% after. CircuitLoRA beat RandomLoRA by only 0.2 points (95\% CI $[-3.4,3.8]$), compared with 5.2 points in the paper. Our stronger random baseline left less room for a gain. The paper reports no seed variability, so we cannot estimate how often its gap would recur. This motivated our comparison of adapters trained only at selected locations.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{replication_results.pdf}
+  \caption{Replication results. (a) Test accuracy per seed (light dots), our mean $\pm$ SD, and the paper's mean (open diamond). Our baselines exceed the paper's, while CircuitLoRA lands at the paper's value. (b) CircuitLoRA minus RandomLoRA for each seed, with the paired 95\% CI; the interval contains zero and excludes the paper's $+5.2$.}
+  \label{fig:replication}
+\end{figure}
+
+\subsection{ContrastLoRA Development}
+\label{sec:contrast-development}
+We chose the scoring rule on validation, then compared layer and module placement and froze the choices before testing.
+\begin{itemize}
+\item \textbf{Are the circuits faithful?} In every category, the solved and failed circuits recover 89--96\% of the full model's behavior (CircuitLoRA's bar is 70\%), and the two share about half their edges.
+\item \textbf{What counts as weak?} A weak point is an edge that behaves differently when the model fails. We tried four versions: an edge whose importance changes between solved and failed problems (\emph{differ}); an edge the model uses less when it fails (\emph{underused}); an edge in the solved circuit that the failed circuit leaves out (\emph{missing}); and an edge that only appears when the model fails and pushes it away from the correct answer (\emph{misleading}). \emph{Differ} and \emph{underused} chose the same layers (83.1\%), ahead of \emph{misleading} (79.0\%) and \emph{missing} (76.4\%), and we kept \emph{differ}.
+\item \textbf{Modules or layers?} Adapters can go on whole layers or on single modules from any layer. ContrastLoRA scored similarly (84.1\% vs.\ 84.4\% at the medium budget), and random module placements were far more stable than random layer placements, so we used modules.
+\item \textbf{Where to fix a weak edge?} Splitting each edge's score between the module it leaves and the module it enters (83.1\%) tied with crediting only the source (83.3\%), and crediting only the destination did worse (75.1\%).
+\end{itemize}
+
+\subsection{Arithmetic placement and update rules}
+We froze the ranking rule after validation and evaluated 2,000 held-out problems with three seeds. The \emph{layer} comparison at the medium budget gives 84.42\% for ContrastLoRA and 82.73\% for CircuitLoRA, a paired difference of 1.68 points (95\% CI $[0.55,2.85]$). At the small layer budget ContrastLoRA leads \textsc{AttrSize} by 4.90 points (79.75 vs.\ 74.85). These runs select entire layers. Table~\ref{tab:placement} reports the distinct \emph{module} selection comparison: its medium-budget advantage over CircuitLoRA rounds to 1.4 points, and the small-budget \textsc{AttrSize} control selects the same modules. At the largest module budget ContrastLoRA reaches 85.9\% with 5.2M trainable parameters, compared with 83.9\% for all-module rank-16 LoRA with 12.6M.
+
+Keeping the placement fixed, 15 of 16 paired arithmetic comparisons of DoRA or an alternative initialization against plain LoRA had 95\% intervals containing zero. At the medium ContrastLoRA placement, plain LoRA beat DoRA by 1.13 points. We paired by test problem across seeds, with 10,000 bootstrap resamples and no multiple-comparison adjustment. Figure~\ref{fig:update-forest} shows the comparisons. The outcomes gave us little evidence that changing the update rule improved final accuracy. A second comparison isolated the value of computing the initialization from failures. Against an initialization from all examples, the failure-only start changed test accuracy by $+0.05$, $+0.08$ and $-0.05$ points at the small, medium and large budgets. All three intervals included zero.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular*}{0.90\textwidth}{@{\extracolsep{\fill}}lccc@{}}
+\toprule
+Method & Small & Medium & Large \\
+\midrule
+ContrastLoRA            & \textbf{81.0} {$\pm$0.7} & \textbf{84.1} {$\pm$0.6} & \textbf{85.9} {$\pm$0.4} \\
+\textsc{AttrSize}       & 81.0$^a$                            & 82.9 {$\pm$1.2}          & 85.3 {$\pm$0.1} \\
+CircuitLoRA             & 79.8 {$\pm$1.0}          & 82.7 {$\pm$0.6}          & 83.9 {$\pm$0.4} \\
+Random                  & 75.3 {$\pm$2.8}          & 80.1 {$\pm$2.3}          & 83.1 {$\pm$0.7} \\
+\midrule
+C $-$ CircuitLoRA & +1.3 {[$-$0.0, 2.6]} & \textbf{+1.4} {[0.3, 2.5]} & \textbf{+2.0} {[0.8, 3.1]} \\
+C $-$ \textsc{AttrSize} & 0$^a$                     & \textbf{+1.2} {[0.3, 2.2]} & +0.6 {[$-$0.3, 1.4]} \\
+C $-$ Random      & \textbf{+5.7} {[4.4, 7.0]} & \textbf{+4.1} {[3.0, 5.2]} & \textbf{+2.8} {[1.8, 3.8]} \\
+\midrule
+\multicolumn{4}{l}{Mixed rank, top 5 layers (10.2M): CircuitLoRA 85.3, ContrastLoRA 84.0;} \\
+\multicolumn{4}{l}{\quad C $-$ CircuitLoRA $-$1.3 {[$-$2.2, $-$0.5]}} \\
+\bottomrule
+\end{tabular*}
+\caption{Test accuracy (\%) on Pythia-1.4B arithmetic, mean $\pm$ SD over 3 seeds. ContrastLoRA and AttrSize use module selection here. Budgets are one, two and five layers' worth of rank-32 adapters (1.1M, 2.2M, 5.2M parameters). Brackets give paired bootstrap 95\% CIs; bold differences exclude zero. Reference: untuned 23.0, rank-16 LoRA on all modules (12.6M) 83.9, full fine-tuning 82.6. $^a$Same modules as ContrastLoRA.}
+\label{tab:placement}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{update_rule_forest.pdf}
+  \caption{No update rule beats plain LoRA: 15 of 16 paired 95\% intervals include zero, and the one that does not is a loss. Each dot is the mean paired difference from plain LoRA on the same placement and budget (2{,}000 test problems $\times$ 3 seeds, paired bootstrap with 10{,}000 resamples); each whisker is its 95\% interval; blue marks the interval that excludes zero. ContrastInit and all-examples rows use ContrastLoRA's placement. DoRA on CircuitLoRA at the small budget repeats DoRA on ContrastLoRA because both placements chose layer 0; ``ContrastLoRA modules'' is ContrastLoRA's module set at the small budget, which differs from its layer set.}
+  \label{fig:update-forest}
+\end{figure*}
+
+\subsection{Transfer to HotpotQA}\label{sec:raft-exp}
+On the 25-question pilot the base model scored 8\% EM, and standard LoRA and full supervised fine-tuning (SFT) each scored 28\%. Table~\ref{tab:raft-results} shows the frozen and expanded evaluations. Standard LoRA uses rank 8 across all 32 blocks. The placement models use the same training seed (423) and parameter count with concentrated adapters. Random rows vary the placement seed. All three random placements outscore both circuit-guided methods at both evaluation sizes. On 1,000 questions ContrastLoRA trailed the mean random placement by 7.6 EM points (paired 95\% CI $[-10.3,-5.0]$). The interval measures variation across questions at the single training seed. Keeping the top 5\% of edges gave base and fine-tuned EAP-IG circuits with faithfulness of $-0.083$ and $0.179$, respectively. The arithmetic circuits were substantially more faithful. Figure~\ref{fig:raft-results} shows how much standard LoRA and full SFT gained over the untuned model before we compared placement rules. Table~\ref{tab:raft-diagnostics} gives the parse rates. Weak faithfulness is one possible explanation for the transfer result.
+
+In the separate three-seed initialization test (Table~\ref{tab:ginit-raft}), the plain-LoRA baseline averaged 33.83\% EM and projected ContrastInit averaged 26.00\%, a paired difference of $-7.8$ points (95\% CI $[-14.7,-1.0]$). Parse rate fell from 85.67\% to 61.67\%, so output formatting is a plausible contributor. The all-examples gradient control scored 22.83\% EM. On the calibration pool the failure and all-examples gradient directions almost coincided (median overlap 0.983), limiting the information unique to the failure gradient.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+&\multicolumn{2}{c}{Frozen 200}&\multicolumn{2}{c}{Expanded 1,000}\\
+Method & EM & F1 & EM & F1\\
+\midrule
+Untuned & 4.0 & 7.6 & 3.4 & 6.25\\
+Standard LoRA & 35.0 & 46.3 & 33.1 & 43.9\\
+Full SFT & 40.0 & 49.5 & --- & ---\\
+CircuitLoRA & 28.0 & 38.45 & 26.9 & 35.85\\
+ContrastLoRA & 23.5 & 31.7 & 22.5 & 29.9\\
+\textsc{AttrSize} & 22.5 & 30.7 & 22.2 & 29.3\\
+Random (6000) & 32.0 & 42.2 & 30.6 & 40.6\\
+Random (6001) & 29.0 & 40.7 & 29.3 & 39.3\\
+Random (6002) & 31.5 & 44.1 & 30.5 & 41.7\\
+\bottomrule
+\end{tabular}
+\caption{HotpotQA exact match and token F1 (\%). Each adapter uses 4.19M trainable parameters. Full SFT updates 6.74B parameters. The expanded comparison covered the untuned model and matched-budget adapters.}\label{tab:raft-results}
+\end{table}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{raft_baseline_performance.png}
+\caption{Frozen-200 baseline performance. Training with the RAFT objective raised exact match from 4\% to 35\% with standard LoRA and to 40\% with full fine-tuning. Table~\ref{tab:raft-results} adds the circuit and random placement controls.}
+\label{fig:raft-results}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Method & EM & F1 & Parsed \\
+    \midrule
+    Plain LoRA ($q, v$; $r = 8$)          & 33.83 & 44.73 & 85.67 \\
+    Projected ($\kappa=0.1$) & 26.00 & 34.08 & 61.67 \\
+    All ($\kappa=0.02$)   & 22.83 & 30.05 & 58.83 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Changing only initialization on HotpotQA. EM, token F1 and parse rate (\%) on the frozen 200 questions, averaged over seeds 423--425. Table~\ref{tab:raft-results} reports the separate single-seed baseline.}
+  \label{tab:ginit-raft}
+\end{table}
+
+\paragraph{Runtime.} Each RAFT baseline trained for one epoch (16 optimizer steps). Standard LoRA took 95 seconds on an NVIDIA L4 and full SFT took 40 seconds on an A100. We used a fixed training budget, so these runs give no estimate of time to convergence. The selected-placement runs took about 20--30 seconds each on an A100. The original standard-LoRA evaluation took about 20 minutes on 200 questions (1,218 seconds). Evaluating the standard adapter on 1,000 questions took 57 minutes on an A100-80GB. Appendix~\ref{sec:update-exp} reports the update-rule runs and their hardware.
+
+\section{Code Overview}
+Ethan's \texttt{Update\_Placement/lib/scoring.py} maps edges to the modules that send and receive them (lines 69--94) and computes the solved/failed contrast (174--205). The arithmetic generators follow the CircuitLoRA repository, commit \texttt{fdaeeaa}. The ranking and comparison procedures implement our placement experiment.
+
+In Martin's arithmetic replication, lines 8987--8993 of \texttt{circuitlora\_replication\_Gen\_Ai.ipynb} compute faithfulness using the original authors' procedure. In Martin's \texttt{martin\_update.ipynb} (commit \texttt{0209759}, cell 3, source lines 107--132), the adapter adjusts rank to cover the magnitude vector and rescales each weight row. It follows the DoRA formula \citep{liu2024dora}; ContrastInit adapts the spectral initialization of LoRA-One \citep{zhang2025loraone} by selecting the gradient pool and testing the starting step. Appendix~\ref{sec:code-update} lists the implementation files for both updates.
+
+Jaden's \texttt{RAFT/build\_expanded\_eval.py} constructs evidence prompts (lines 44--89) and checks that the original 200 IDs remain the prefix of the larger set (136--155). In \texttt{RAFT/raft\_circuitlora\_train\_eval.py}, lines 138--184 normalize and parse answers, score each generation and save predictions. Model loading and adapters use Hugging Face Transformers and PEFT.
+
+\section{Timeline, Human Work, \& AI Use}
+    Our project has three interconnected components. Martin led the CircuitLoRA replication and circuit-analysis methodology, Ethan led the ContrastLoRA design and experimental methodology, and Jaden led the RAFT-style HotpotQA data, training, and evaluation pipeline. 
+
+        \begin{table}[ht]
+    \centering
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{@{}p{0.77\columnwidth}r@{}}
+    \toprule
+    Activity & Hours \\
+    \midrule
+    Reading papers and dataset documentation & 6 \\
+
+
+    Running existing code and reproductions & 10 \\
+    Modifying existing code / writing new code & 5 \\
+    Writing experiment and evaluation scripts & 5 \\
+    Running training, attribution, and evaluation experiments & 30 \\
+    Compiling and analyzing results & 5 \\
+    Preparing figures and tables & 3 \\
+    Writing and revising the report & 7 \\
+    \midrule
+    Total & 71 \\
+    \bottomrule
+    \end{tabular}
+    \caption{Estimated human time spent on major project activities.}
+    \label{tab:project-hours}
+    \end{table}
+
+
+The team selected the controls and splits, ran the experiments and interpreted the results. Codex and Claude Code supported implementation, debugging, literature searches and figures. Codex also helped edit the final report and cross-check results against the saved files. We checked generated code with smoke tests, verified parameter counts, split IDs and seeds, inspected predictions, and recomputed metrics from saved outputs. We checked literature claims against the papers and figure values against experiment records. Table~\ref{tab:project-hours} gives our time by activity. By Nov.~30 we had handed off the arithmetic placements. Dec.~1--3 covered the DoRA comparison, the failed initialization pilot and its rerun. Dec.~4--10 covered analysis and writing (Appendix~\ref{sec:log-update}).
+
+\section{Research Log}
+We needed arithmetic problems the base model could sometimes solve. With the original prompt's trailing newline, Pythia missed every addition problem we tested, leaving no successes to compare with failures. We removed the newline and screened the arithmetic categories before choosing adapter locations. We kept screening, signal checks, validation and final testing in separate notebooks. We wrote each decision rule before seeing its result and recorded the evidence for all 79 decisions.
+
+Llama-2 already did well enough on arithmetic to leave little room for placement to help, so we moved to HotpotQA. Both circuit-guided methods fell behind random placement. Their low faithfulness offered one possible explanation. We also tested Llama-2 on 500 official PubMedQA questions \citep{jin2019pubmedqa}. Exact-label accuracy was 72.6\% for standard LoRA, 68.0\% for CircuitLoRA and 70.1\% averaged over three random placements. We found a label-token mismatch in the attribution diagnostic. The saved comparison lacks ContrastLoRA and \textsc{AttrSize}, so it cannot resolve whether the success/failure contrast transfers there.
+
+We originally proposed LowRankGrad as a placement control. We instead used gradient directions to initialize adapters so we could test the update at fixed locations. On our first run, the published step size of 0.5 increased held-out failure loss from 3.78 to 12.83 before training started. We added a validation sweep and stopped any run for which no step helped. The sweep chose steps of 0.02, 0.01 and 0.005 as the budget increased. All three lowered starting loss on failures and successes. Final accuracy still differed from plain LoRA by only $+0.13$, $-0.48$ and $-0.75$ points. The failure gradient's leading directions overlapped with those of the all-examples gradient (0.85 on Pythia and 0.98 on HotpotQA). This helped explain why restricting the gradient to failures changed so little. Appendix~\ref{sec:log-update} records the failed run, subsequent decisions and remaining hypotheses.
+\section{Conclusion}
+We recovered faithful circuits on arithmetic, but our replication left CircuitLoRA's advantage over random placement uncertain. At the medium layer budget, choosing layers from the base model's successes and failures improved arithmetic accuracy over CircuitLoRA and saved a preliminary fine-tune. On HotpotQA, standard LoRA and matched random placements both scored higher than either circuit-guided method. Next, we would measure faithfulness on several calibration samples and test whether the resulting module rankings predict accuracy on held-out questions.
+
+\section{Thought-Experiment on Compute}\label{sec:compute}
+Our replication and Modal subtotal is \$42.42: approximately six Colab A100 hours for replication at our \$1.99/hour reference rate (\$11.94), plus \$30.48 of Modal usage including CPU, memory and network. The Modal records cover RAFT and PubMedQA and include 10.61 A100-80GB hours and 1.30 L4 hours (\$29.51 in GPU usage at the rates used for the report; \href{https://modal.com/pricing}{Modal pricing}).
+
+Table~\ref{tab:update-timing} separately estimates 1--2 Colab A100 hours (\$1.99--\$3.98 equivalent), 4--6 AWS L4 hours and 3--5 AWS L40S hours for the update experiments. For scale, US East single-GPU on-demand equivalents of \$0.8048/hour for \texttt{g6.xlarge} and \$1.861/hour for \texttt{g6e.xlarge} put the AWS portion at about \$8.80--\$14.14 (\href{https://instances.usage.ai/aws/ec2/compare/g6.xlarge-vs-g6e.xlarge}{instance price comparison}). These are estimates of runtime and equivalent cost. The AWS invoice, overlap between Colab estimates, and a complete placement-development ledger were unavailable for this accounting.
+
+With \$1,000 (about 500 A100 hours at our reference rate), we would spend \$400 repeating the placement comparison across training seeds and larger calibration samples, \$200 measuring adapter faithfulness and perturbing the gold evidence, and \$150 testing transfer on EnterpriseRAG-Bench or RGB \citep{sun2026enterpriseragbench,chen2024benchmarking}. We would reserve \$250 for replication and failed runs.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+\section{Replication and HotpotQA diagnostics}
+Table~\ref{tab:replication} compares our replication with the published result. Table~\ref{tab:raft-diagnostics} reports how often each model produced a parseable answer on HotpotQA.
+
+\begin{table}[!ht]
+\centering\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Method & Params (\%) & Paper & Ours \\
+\midrule
+Pre-trained & 0 & 18.30 & 18.0$^{a}$\\
+LoRA ($r=2$) & 0.1111 & 72.60 & 73.4$^{b}$\\
+LoRA ($r=16$) & 0.8816 & 78.40 & $81.8\pm2.2$\\
+RandomLoRA & 0.7175 & 77.50 & $81.0\pm1.6$\\
+CircuitLoRA & 0.7175 & 82.70 & $81.2\pm1.9$\\
+\midrule
+Circuit $-$ Random & & $+5.2$ & $+0.2\;[-3.4,3.8]$\\
+Circuit $-$ LoRA ($r=16$) & & $+4.3$ & $-0.6\;[-4.7,3.5]$\\
+\bottomrule
+\end{tabular}
+\caption{Add/Sub-within-300 test accuracy (\%), mean $\pm$ SD across five seeds. Brackets give paired 95\% intervals. RandomLoRA and CircuitLoRA use ranks 8/32. Circuit faithfulness before/after training was 87.1/90.4\% (paper threshold: 70\%); selected layers were 0, 2, 4, 5 and 6. $^a$With the training prompt's trailing newline, accuracy was 2.6\%. $^b$Single run used for the post-training circuit.}
+\label{tab:replication}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Model & \shortstack{Trainable\\params} & EM & Token F1 & \shortstack{Parse\\rate} \\
+\midrule
+Untuned Llama-2-7B & 0 & 4.0\% & 7.6\% & 23.0\% \\
+Standard LoRA & 4.19M & 35.0\% & 46.3\% & 78.5\% \\
+Full SFT & 6.74B & 40.0\% & 49.5\% & 80.0\% \\
+CircuitLoRA & 4.19M & 28.0\% & 38.45\% & 69.0\% \\
+ContrastLoRA & 4.19M & 23.5\% & 31.72\% & 55.0\% \\
+AttrSize & 4.19M & 22.5\% & 30.69\% & 53.5\% \\
+Random, seed 6000 & 4.19M & 32.0\% & 42.21\% & 78.5\% \\
+Random, seed 6001 & 4.19M & 29.0\% & 40.71\% & 72.5\% \\
+Random, seed 6002 & 4.19M & 31.5\% & 44.12\% & 88.0\% \\
+\bottomrule
+\end{tabular}
+\caption{Frozen-200 HotpotQA diagnostics. The parse rate counts generations with a recognizable final-answer field.}
+\label{tab:raft-diagnostics}
+\end{table}
+
+\section{Update rules and experimental details}
+\subsection{Adapter updates}\label{sec:update-methods}
+\paragraph{Plain LoRA and DoRA.} Plain LoRA learns $W=W_0+sBA$ with frozen $W_0$, $s=\alpha/r$, Kaiming-uniform $A$ and zero $B$ \citep{hu2022lora}. On Pythia, $r=32$ and $\alpha=64$. DoRA adds a trainable magnitude per output row \citep{liu2024dora}:
+
+\begin{equation}
+  W = m \odot \frac{W_0 + s\,BA}{\lVert W_0 + s\,BA \rVert_{\text{row}}}, \qquad m^{(0)} = \lVert W_0 \rVert_{\text{row}} .
+  \label{eq:dora}
+\end{equation}
+
+We detach the row norm during backpropagation. To pay for the magnitude vector, we reduce the fused QKV and MLP up-projection ranks to 31 and retain rank 32 elsewhere, keeping the nominal scale $\alpha/32$. Whole layers match LoRA's parameter count exactly. Selected module sets differ by at most 6,144 parameters, within our 65,536 tolerance.
+
+\paragraph{ContrastInit.} For each module we average the answer-token loss gradient $G_F$ over 256 calibration failures, compute $-G_F=U\Sigma V^\top$, and normalize $\bar\Sigma=\Sigma/\sigma_1$. The rank-$r$ initialization is
+
+\begin{equation}
+    \begin{aligned}
+      B_0 &= c\,U_r \bar\Sigma_r^{1/2}, \quad c=\sqrt{\kappa/s},\\
+      A_0 &= c\,\bar\Sigma_r^{1/2}V_r^\top,\\
+      s B_0 A_0 &= \kappa\, U_r \bar\Sigma_r V_r^\top .
+    \end{aligned}
+    \label{eq:ginit}
+  \end{equation}
+
+We then train with plain LoRA. The all-examples control uses a random calibration sample containing both successes and failures, following spectral approaches such as LoRA-One and LoRA-GA \citep{zhang2025loraone,wang2024loraga}. The projected variant uses $G_F(I-V_SV_S^\top)$, where $V_S$ contains the top eight input directions of the success gradient.
+
+We fixed the variant-selection rule before training. When the median overlap $\lVert U_F^\top U_{\mathrm{all}}\rVert_F^2/r$ exceeded 0.9, we used the projected variant. Otherwise we used the failure gradient directly. We selected $\kappa$ from $\{0.001,0.002,0.005,0.01,0.02,0.05,0.1,0.2\}$ by minimizing loss on 128 held-out failures on Pythia and 64 on HotpotQA. Training stopped if no candidate lowered loss.
+
+\subsection{Training and controls}\label{sec:update-exp}
+\paragraph{Pythia.} Each rule trained for four epochs on fixed placements with batch size 8, four gradient accumulation steps, weight decay 0.01 and loss on answer tokens. The target budgets were 1,048,576, 2,097,152 and 5,242,880 parameters. We paired runs by placement, budget and seed (0--2), and resampled test problems jointly across seeds for the paired bootstrap.
+
+For DoRA we tested learning rates $\{4,8,16\}\times10^{-4}$ on the medium ContrastLoRA placement (validation seeds 0 and 1). Among rates within 0.5 accuracy points of the best, we took the closest to $8\times10^{-4}$. This yielded $8\times10^{-4}$ at small and medium budgets and $4\times10^{-4}$ at large, matching plain LoRA. The 36 DoRA-related runs comprised 27 test runs, three plain-LoRA controls and six validation runs. Each ContrastInit sweep compared two initializations across three budgets and three seeds (18 test runs).
+
+Table~\ref{tab:ginit-pythia} gives the pilot and tuned accuracies. With DoRA on both placements, ContrastLoRA beat \textsc{AttrSize} by 5.38 points at the small budget (95\% CI $[3.80,6.98]$). The per-seed gains were 5.45, 4.85 and 5.85 points. At fixed medium ContrastLoRA placement, switching from LoRA to DoRA cost 1.13 points (95\% CI $[-2.00,-0.27]$).
+
+\begin{table}[!ht]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Budget (millions) & 1.05 & 2.10 & 5.24\\
+Selected $\kappa$ & 0.02 & 0.01 & 0.005\\
+\midrule
+Plain LoRA & 79.75 & 84.12 & 85.88\\
+ContrastInit (failures) & 79.88 & 83.63 & 85.13\\
+All-examples control & 79.83 & 83.55 & 85.18\\
+Pilot ($\kappa=0.5$) & 78.68 & 81.52 & 76.92\\
+\bottomrule
+\end{tabular}
+\caption{Pythia test accuracy (\%), averaged across three seeds. The small budget uses layer 0. Medium and large budgets use module selections.}
+\label{tab:ginit-pythia}
+\end{table}
+
+\paragraph{HotpotQA.} Using token F1 $\geq0.5$, the base model solved 802 of 1,500 calibration questions. Overlap was 0.983, triggering projection. The selected steps were 0.1 (projected) and 0.02 (all examples), lowering held-out failure loss from 0.394 to 0.213 and 0.236. On the frozen 200, projected initialization gained 3.2 EM points over the all-examples start (95\% CI $[-1.8,8.2]$). Table~\ref{tab:ginit-raft} compares both with plain LoRA. Table~\ref{tab:update-timing} separates runtime estimates by hardware.
+
+\begin{table}[!ht]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Experiment & Runs & Min/run & GPU-h\\
+\midrule
+Pythia DoRA (A100) & 36 & 1--3 & 1--2\\
+Pythia init (L4) & $18+18$ & 5--10 & 4--6\\
+RAFT init (L40S) & 9 & 15--25 & 3--5\\
+\bottomrule
+\end{tabular}
+\caption{Estimated update-rule compute (8--13 GPU-hours), based on run counts and relative GPU speeds. Pythia used a Colab A100 (40\,GB) and AWS g6.xlarge L4 (24\,GB). RAFT used an AWS g6e L40S (48\,GB). Gradients and step selection took about 15 minutes on the L4 and 20--30 minutes on the L40S; RAFT labeling took another 20--30 minutes.}
+\label{tab:update-timing}
+\end{table}
+
+\section{Update-rule implementation}
+\subsection{Code locations and sources}\label{sec:code-update}
+The DoRA notebook and RAFT harness are in commit \texttt{0209759} on \texttt{martin/update-method}. ContrastInit references below refer to the team's later experiment files.
+
+\paragraph{Pythia adapters.} In the DoRA notebook, lines 107--122 choose the rank and initialize the magnitude, and lines 123--132 apply the update. In \texttt{contrast\_init.py}, lines 24--50 store the factors and initialize each adapter. Lines 53--84 compute module gradients, extract the leading singular directions and measure overlap.
+
+\paragraph{Pythia experiments.} In \texttt{martin\_update.ipynb}, cells 3--8 register the adapters, check parameter counts, select the learning rate and run the paired comparisons. In the later ContrastInit notebook, cells G1--G5 select the variant and step size, enforce the stop rule, and run and score the 18 test fits. The notebook reuses Ethan's NB4 setup, training library and paired bootstrap.
+
+\paragraph{RAFT experiments.} The update-rule version of \texttt{raft\_circuitlora\_\allowbreak train\_eval.py} extends Jaden's harness with a method flag (lines 50--52), a budget check and PEFT's DoRA option (208--224), and provenance logging (247). In \texttt{raft\_ginit.py}, lines 94--176 rebuild the splits by question ID and label calibration examples. Lines 193--334 compute gradients, test initializations with forward hooks and select the step size. Lines 337--382 load the factors and train, and lines 385--426 bootstrap EM and F1. Model and data loading use Hugging Face Transformers and Datasets.
+
+\section{Update-rule research diary}
+\subsection{Milestones and changes to the plan}\label{sec:log-update}
+We expanded the proposed medium-budget DoRA check to all three budgets. ContrastInit replaced the proposed LowRankGrad placement control. We dropped rank-stabilized scaling and the optional AdaLoRA comparison for time. When Colab compute units ran out, we moved the initialization experiments to AWS. After the failed pilot, we added the held-out loss check and keyed each cached run by variant and step size. Table~\ref{tab:update-timeline} dates these changes.
+
+\begin{table}[!ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.25\columnwidth}p{0.67\columnwidth}@{}}
+    \toprule
+    Dates (est.) & Work \\
+    \midrule
+    Nov 30 & Update-method handoff; DoRA design and parameter matching \\
+    Dec 1 & DoRA runs on Colab A100; \texttt{--update-method} option for the RAFT harness \\
+    Dec 1--2 & ContrastInit literature check, plan and code; move to AWS \\
+    Dec 2--3 (overnight) & ContrastInit v1 ($\kappa = 0.5$) on an L4 \\
+    Dec 3 & v2 $\kappa$ sweep and 18 test runs (morning); RAFT transfer on an L40S (afternoon) \\
+    Dec 4--10 & Results figure, presentation slides, analysis and this report \\
+    \bottomrule
+  \end{tabular}
+  \caption{Timeline of the update-rule work. Dates are estimated from when result files and screenshots were saved.}
+  \label{tab:update-timeline}
+\end{table}
+
+\end{document}
