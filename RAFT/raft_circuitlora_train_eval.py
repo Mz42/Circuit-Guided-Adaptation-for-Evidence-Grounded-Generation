@@ -158,6 +158,7 @@ def parse_answer(text):
 @torch.inference_mode()
 def evaluate(model, tokenizer, rows, out, max_new_tokens):
     model.eval()
+    model.config.use_cache = True
     records = []
     start = time.perf_counter()
     for row in rows:
@@ -206,8 +207,8 @@ def main():
                       lora_alpha=int(manifest.get("alpha", cfg.alpha)),
                       lora_dropout=float(manifest.get("dropout", cfg.dropout)),
                       bias="none", task_type=TaskType.CAUSAL_LM, target_modules=modules,
-                      rank_pattern=manifest.get("rank_pattern") or None,
-                      alpha_pattern=manifest.get("alpha_pattern") or None)
+                      rank_pattern=manifest.get("rank_pattern") or {},
+                      alpha_pattern=manifest.get("alpha_pattern") or {})
     model = get_peft_model(model, lora)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
@@ -229,6 +230,7 @@ def main():
                       data_collator=collator(tokenizer))
     start = time.perf_counter(); result = trainer.train(); seconds = time.perf_counter() - start
     adapter = cfg.output_dir / "adapter"; model.save_pretrained(adapter); tokenizer.save_pretrained(adapter)
+    model.config.use_cache = True
     metrics = evaluate(model, tokenizer, evaluation, cfg.output_dir, cfg.max_new_tokens)
     provenance = {"model_id": cfg.model_id, "model_revision": cfg.model_revision,
                   "train_examples": str(cfg.train_examples), "eval_examples": str(cfg.eval_examples),

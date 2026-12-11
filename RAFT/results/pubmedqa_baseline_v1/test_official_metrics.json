@@ -1,0 +1,11 @@
+{
+  "n": 500,
+  "accuracy": 0.554,
+  "macro_f1": 0.24134092346616062,
+  "parse_rate": 1.0,
+  "answer_counts": {
+    "yes": 276,
+    "maybe": 55,
+    "no": 169
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "task": "PubMedQA labeled official test",
+  "test_examples": 500,
+  "parameter_budget": 4194304,
+  "metric": "accuracy",
+  "methods": {
+    "untuned_llama2_7b": {
+      "accuracy": 0.554,
+      "macro_f1": 0.24134092346616062,
+      "parse_rate": 1.0,
+      "source": "results/pubmedqa_baseline_v1/test_official_metrics.json"
+    },
+    "standard_lora": {
+      "accuracy": 0.726,
+      "macro_f1": 0.5012322842985797,
+      "parse_rate": 1.0,
+      "trainable_parameters": 4194304,
+      "source": "results/pubmedqa_standard_lora_v1/test_official_metrics.json"
+    },
+    "circuitlora": {
+      "accuracy": 0.68,
+      "parse_rate": 1.0,
+      "trainable_parameters": 4194304,
+      "source": "Modal corrected evaluation log ap-D3LwPxZuqDryFjWTClC6qP"
+    },
+    "random_seed0": {
+      "accuracy": 0.704,
+      "parse_rate": 1.0,
+      "trainable_parameters": 4194304,
+      "source": "Modal volume outputs/pubmedqa_random_seed0_v1/eval_metrics_corrected.json"
+    },
+    "random_seed1": {
+      "accuracy": 0.68,
+      "parse_rate": 1.0,
+      "trainable_parameters": 4194304,
+      "source": "Modal volume outputs/pubmedqa_random_seed1_v1/eval_metrics_corrected.json"
+    },
+    "random_seed2": {
+      "accuracy": 0.718,
+      "parse_rate": 1.0,
+      "trainable_parameters": 4194304,
+      "source": "Modal volume outputs/pubmedqa_random_seed2_v1/eval_metrics_corrected.json"
+    }
+  },
+  "derived": {
+    "random_mean_accuracy": 0.7006666666666667,
+    "random_min_accuracy": 0.68,
+    "random_max_accuracy": 0.718
+  },
+  "pending": [
+    "PubMedQA ContrastLoRA manifest, training, and evaluation",
+    "PubMedQA AttrSize training and evaluation",
+    "Macro-F1 and paired-bootstrap intervals for placement methods"
+  ],
+  "notes": [
+    "The earlier zero scores were caused by rejecting standalone yes/no/maybe outputs; corrected evaluations use the exact-label parser.",
+    "CircuitLoRA corrected accuracy was verified from the completed Modal log; its corrected prediction file was not persisted.",
+    "Do not compare these accuracy values directly with HotpotQA EM/F1 values; they are different tasks and metrics."
+  ]
+}
